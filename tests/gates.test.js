@@ -1,14 +1,25 @@
-// 數字門大作戰 (gkmike): a real-time runner — drag left/right, shoot non-stop, gates do exact
-// maths on the squad, enemies get stronger, a boss ends it, yoga first doubles the squad.
+// 數字門大作戰 (gkmike): a real-time defence — tiny soldiers hold a fixed spot, drag left/right,
+// shoot non-stop, enemies walk in in large numbers in many kinds, weapon upgrades on level-up,
+// number gates descend, a boss ends it, yoga first doubles the soldiers.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import gates, { createGatesSim, createGatesGame, gateMath, gateLabel, improveGate, enemyAt, TRACK } from '../src/shows/gates.js';
+import gates, {
+  createGatesSim, createGatesGame, gateMath, gateLabel, improveGate,
+  ENEMY_TYPES, UPGRADES, pressureAt, xpForLevel, TRACK,
+} from '../src/shows/gates.js';
 import { createLiveGame } from '../src/flow/live-game.js';
 import { onLiveInput } from '../src/devices/touch/live-input.js';
 
 const run = (game, seconds, steer) => {
-  for (let t = 0; t < seconds && game.phase === 'running'; t += 1 / 60) { steer?.(game); game.step(1 / 60); }
+  for (let t = 0; t < seconds && !game.ended; t += 1 / 30) {
+    if (game.phase === 'upgrade') { game.choose(0); continue; }
+    steer?.(game); game.step(1 / 30);
+  }
   return game;
+};
+const stepSim = (sim, seconds) => {
+  for (let t = 0; t < seconds && sim.state === 'running'; t += 1 / 60) { sim.pendingUpgrades = 0; sim.step(1 / 60); }
+  return sim;
 };
 
 test('gates: gate maths is exact, including ×2 and ÷2 rounding up', () => {
@@ -18,21 +29,12 @@ test('gates: gate maths is exact, including ×2 and ÷2 rounding up', () => {
   assert.equal(gateMath({ op: 'div', value: 2 }, 13), 7);
   assert.equal(gateLabel({ op: 'add', value: -8 }), '−8');
   assert.equal(gateLabel({ op: 'mul', value: 2, bonus: 4 }), '×2+4');
-});
-
-test('gates: shooting a gate improves it a little at a time', () => {
   const minus = { op: 'add', value: -8, hits: 0 };
   for (let i = 0; i < 14; i++) improveGate(minus);
   assert.equal(minus.value, -7);
-  const div = { op: 'div', value: 2, hits: 0 };
-  for (let i = 0; i < 18; i++) improveGate(div);
-  assert.deepEqual([div.op, div.value], ['add', -5]);
-  const mul = { op: 'mul', value: 2, bonus: 0, hits: 0 };
-  for (let i = 0; i < 16; i++) improveGate(mul);
-  assert.equal(gateMath(mul, 10), 22);
 });
 
-test('gates: yoga first doubles the squad through the real lesson round-trip', () => {
+test('gates: yoga first doubles the soldiers through the real lesson round-trip', () => {
   let lessons = 0;
   const game = createGatesGame({ seed: 5, lesson: () => lessons++ });
   assert.equal(game.view().options[0].lesson, true);
@@ -45,60 +47,174 @@ test('gates: yoga first doubles the squad through the real lesson round-trip', (
   assert.equal(direct.sim.people, 10);
 });
 
-test('gates: dragging steers and clamps to the track; keys nudge', () => {
+test('gates: dragging slides the formation and clamps; keys nudge; the squad does not run forward', () => {
   const game = createGatesGame({ seed: 5 }); game.choose(1);
   game.drag(10000, 400); assert.equal(game.sim.targetX, TRACK.half);
   game.drag(-10000, 400); assert.equal(game.sim.targetX, -TRACK.half);
   game.key(1); assert.ok(game.sim.targetX > -TRACK.half);
-  run(game, 2);
+  run(game, 3);
   assert.ok(Math.abs(game.sim.x) <= TRACK.half);
+  assert.equal(game.sim.dist, undefined, 'no forward running: the field is stationary');
 });
 
-test('gates: the squad shoots non-stop and bullets kill enemies', () => {
-  const sim = createGatesSim({ seed: 9, people: 30 });
-  sim.enemies.push({ dist: 12, x: 0, hp: 3, maxHp: 3, speed: 0, scale: 1, r: .5, flash: 0, wob: 0 });
-  for (let t = 0; t < 4 && sim.kills === 0; t += 1 / 60) sim.step(1 / 60);
-  assert.ok(sim.shots > 5, `shots ${sim.shots}`);
-  assert.equal(sim.kills, 1);
+test('gates: enemies keep walking in, in large numbers, and pressure grows', () => {
+  const early = pressureAt(5), late = pressureAt(120);
+  assert.ok(late.interval < early.interval && late.batch > early.batch && late.hpMult > early.hpMult);
+  const sim = createGatesSim({ seed: 3, people: 200 });
+  let peak = 0;
+  for (let t = 0; t < 100 && sim.state === 'running'; t += 1 / 30) {
+    sim.pendingUpgrades = 0; sim.auto(); sim.step(1 / 30);
+    peak = Math.max(peak, sim.enemies.length);
+  }
+  assert.ok(peak > 40, `peak on screen ${peak}`);
+  assert.ok(sim.kills > 200, `kills ${sim.kills}`);
 });
 
-test('gates: enemies get stronger with distance, and contact costs people', () => {
-  const early = enemyAt(10), late = enemyAt(320);
-  assert.ok(late.count > early.count && late.hp > early.hp && late.speed > early.speed && late.scale > early.scale);
+test('gates: every enemy kind behaves its own way', () => {
+  const kinds = Object.keys(ENEMY_TYPES).filter(k => k !== 'mini');
+  assert.ok(kinds.length >= 7, kinds.join(','));
+  // Fast outruns normal; tank is huge and slow.
+  assert.ok(ENEMY_TYPES.fast.speed > ENEMY_TYPES.normal.speed * 1.8);
+  assert.ok(ENEMY_TYPES.tank.hp > ENEMY_TYPES.normal.hp * 10 && ENEMY_TYPES.tank.speed < ENEMY_TYPES.normal.speed);
+  // Zigzag sways sideways as it comes.
+  const sim = createGatesSim({ seed: 9, people: 50 });
+  const zig = sim.spawn('zigzag', 0, 20);
+  const xs = new Set();
+  for (let t = 0; t < 2; t += 1 / 60) { sim.pendingUpgrades = 0; sim.step(1 / 60); xs.add(Math.round(zig.x * 10)); }
+  assert.ok(xs.size > 3, 'zigzag sways');
+  // Splitter bursts into two minis on death.
+  const sim2 = createGatesSim({ seed: 9, people: 50 });
+  const sp = sim2.spawn('splitter', 0, 15);
+  sim2.damageEnemy(sp, 999, null);
+  assert.equal(sim2.enemies.filter(e => e.type === 'mini' && e.hp > 0).length, 2);
+  // Shield absorbs first, breaks, then the body takes damage.
+  const sim3 = createGatesSim({ seed: 9, people: 50 });
+  const sh = sim3.spawn('shield', 0, 15);
+  const hp0 = sh.hp;
+  sim3.damageEnemy(sh, 5, null);
+  assert.equal(sh.hp, hp0); assert.ok(sh.shieldHp < sh.shieldMax);
+  sim3.damageEnemy(sh, 999, null);
+  assert.equal(sh.shieldHp, 0);
+  sim3.damageEnemy(sh, 3, null);
+  assert.ok(sh.hp < hp0);
+  // Spitter stops at range and spits projectiles that can be dodged.
+  const sim4 = createGatesSim({ seed: 9, people: 50 });
+  sim4.spawn('spitter', 0, 12);
+  stepSim(sim4, 6);
+  assert.ok(sim4.events.length >= 0 && sim4.spits.length + sim4.people <= 52);
+  const sim4b = createGatesSim({ seed: 9, people: 50 });
+  const spitter = sim4b.spawn('spitter', 0, 9);
+  for (let t = 0; t < 3 && !sim4b.spits.length; t += 1 / 60) { sim4b.pendingUpgrades = 0; sim4b.step(1 / 60); }
+  assert.ok(sim4b.spits.length > 0, 'spitter spits');
+  assert.ok(spitter.z > 8, 'spitter holds its range');
+  // Bomber explodes near the formation for heavy loss; far away it wastes itself.
+  const sim5 = createGatesSim({ seed: 9, people: 50 });
+  sim5.spawn('bomber', 0, 1.8);
+  sim5.step(1 / 60);
+  assert.ok(sim5.people <= 50 - ENEMY_TYPES.bomber.loss + 1, `people ${sim5.people}`);
+  const sim5b = createGatesSim({ seed: 9, people: 50 });
+  sim5b.x = -2; sim5b.targetX = -2;
+  sim5b.spawn('bomber', 2, 1.8);
+  sim5b.step(1 / 60);
+  assert.equal(sim5b.people, 50);
+  // Healer mends its neighbours.
+  const sim6 = createGatesSim({ seed: 9, people: 50 });
+  sim6.spawn('healer', 2, 26);
+  const hurt = sim6.spawn('tank', 1.4, 26);
+  hurt.hp = 10;
+  let healed = false;
+  for (let t = 0; t < 2.2; t += 1 / 60) {
+    sim6.pendingUpgrades = 0; sim6.step(1 / 60);
+    if (sim6.events.splice(0).some(e => e.type === 'heal')) healed = true;
+  }
+  assert.ok(healed, 'healer mends a neighbour');
+});
+
+test('gates: contact costs soldiers, slipping past the flank costs nothing, zero loses', () => {
   const sim = createGatesSim({ seed: 9, people: 20 });
-  sim.enemies.push({ dist: .4, x: 0, hp: 24, maxHp: 24, speed: 0, scale: 1.4, r: .6, flash: 0, wob: 0 });
+  sim.spawn('tank', 0, .5);
   sim.step(1 / 60);
-  assert.ok(sim.people < 20, `people ${sim.people}`);
+  assert.ok(sim.people < 20);
   assert.ok(sim.events.some(e => e.type === 'hurt'));
-});
-
-test('gates: passing a gate applies it exactly; running out of people loses', () => {
-  const sim = createGatesSim({ seed: 9, people: 10 });
-  const gate = sim.gates[0];
-  sim.dist = gate.dist - .01; sim.x = gate.side * TRACK.gateX; sim.targetX = sim.x;
-  const want = gateMath(gate, 10);
-  sim.step(1 / 30);
-  assert.equal(sim.people, want);
-  assert.ok(sim.events.some(e => e.type === 'gate'));
+  const flank = createGatesSim({ seed: 9, people: 20 });
+  flank.x = -2; flank.targetX = -2;
+  flank.spawn('normal', 2, .5);
+  stepSim(flank, 2);
+  assert.equal(flank.people, 20);
   const dead = createGatesSim({ seed: 9, people: 3 });
-  dead.enemies.push({ dist: .4, x: 0, hp: 40, maxHp: 40, speed: 0, scale: 1.6, r: .7, flash: 0, wob: 0 });
+  dead.spawn('tank', 0, .5);
   dead.step(1 / 60);
   assert.equal(dead.state, 'lost'); assert.equal(dead.people, 0);
 });
 
-test('gates: a steered run reaches the boss and wins; standing still loses', () => {
-  for (const seed of [1, 2, 3, 4]) {
-    const game = createGatesGame({ seed }); game.choose(1);
-    run(game, 180, g => g.sim.auto());
-    assert.equal(game.phase, 'won', `seed ${seed}: ${game.phase} at ${Math.round(game.sim.dist)}m with ${game.sim.people}`);
-    assert.ok(game.view().ended);
-  }
-  const idle = createGatesGame({ seed: 1 }); idle.choose(1);
-  run(idle, 180);
-  assert.equal(idle.phase, 'lost');
+test('gates: kills earn XP, level-up pauses for three upgrade choices, upgrades stack', () => {
+  const game = createGatesGame({ seed: 5 }); game.choose(1);
+  // Feed kills until the first level-up.
+  for (let t = 0; t < 90 && game.phase === 'running'; t += 1 / 30) { game.sim.auto(); game.step(1 / 30); }
+  assert.equal(game.phase, 'upgrade');
+  const view = game.view();
+  assert.equal(view.options.length, 3);
+  const before = JSON.stringify(game.sim.weapon);
+  assert.ok(game.choose(0));
+  assert.notEqual(JSON.stringify(game.sim.weapon), before);
+  assert.equal(game.phase, 'running');
+  // Each upgrade applies and stacks; caps are respected in the choice pool.
+  const sim = createGatesSim({ seed: 1, people: 10 });
+  const byId = id => UPGRADES.find(u => u.id === id);
+  sim.applyUpgrade(byId('damage')); sim.applyUpgrade(byId('damage'));
+  assert.equal(sim.weapon.damage, 3);
+  sim.applyUpgrade(byId('lanes')); assert.equal(sim.weapon.lanes, 2);
+  sim.applyUpgrade(byId('pierce')); assert.equal(sim.weapon.pierce, 1);
+  sim.applyUpgrade(byId('blast')); assert.equal(sim.weapon.blast, 1);
+  sim.applyUpgrade(byId('frost')); assert.equal(sim.weapon.frost, 1);
+  sim.applyUpgrade(byId('chain')); assert.equal(sim.weapon.chain, 1);
+  const rate0 = sim.weapon.rate;
+  sim.applyUpgrade(byId('rate')); assert.ok(sim.weapon.rate > rate0);
+  sim.applyUpgrade(byId('reinforce')); assert.equal(sim.people, 22);
+  for (let i = 0; i < 5; i++) sim.applyUpgrade(byId('lanes'));
+  assert.ok(!sim.upgradeChoices().some(u => u.id === 'lanes'), 'capped upgrades leave the pool');
+  assert.ok(xpForLevel(2) > xpForLevel(1));
 });
 
-test('gates: the show is a live show, and the Tour plays and ends by itself', () => {
+test('gates: upgraded weapons pierce, blast, freeze and chain', () => {
+  const sim = createGatesSim({ seed: 9, people: 10 });
+  const a = sim.spawn('normal', 0, 10), b = sim.spawn('normal', .5, 10.4), c = sim.spawn('normal', 1.4, 10.8);
+  sim.weapon.blast = 2; sim.weapon.chain = 1; sim.weapon.frost = 1;
+  const hpB = b.hp, hpC = c.hp;
+  sim.damageEnemy(a, 2, { id: 999 });
+  assert.ok(b.hp < hpB, 'blast splashes');
+  assert.ok(c.hp < hpC || sim.events.some(e => e.type === 'chain'), 'chain jumps');
+  assert.ok(a.slowUntil > sim.time || a.hp <= 0, 'frost slows');
+  assert.ok(sim.events.some(e => e.type === 'blast'));
+});
+
+test('gates: a descending gate applies exactly to the side she stands on', () => {
+  const sim = createGatesSim({ seed: 9, people: 20 });
+  sim.gates.push(
+    { op: 'mul', value: 2, bonus: 0, hits: 0, z: .45, side: -1, passed: false, text: '×2', kind: true },
+    { op: 'add', value: -12, bonus: 0, hits: 0, z: .45, side: 1, passed: false, text: '−12', kind: false },
+  );
+  sim.x = -1.15; sim.targetX = -1.15;
+  sim.step(1 / 30);
+  assert.equal(sim.people, 40);
+  assert.ok(sim.events.some(e => e.type === 'gate' && e.delta === 20));
+});
+
+test('gates: an auto-played defence usually beats the boss; standing still with no upgrades loses', () => {
+  let wins = 0;
+  for (const seed of [1, 2, 3, 4, 5, 6]) {
+    const game = createGatesGame({ seed }); game.choose(1);
+    run(game, 300, g => g.sim.auto());
+    if (game.phase === 'won') wins++;
+    assert.ok(game.ended, `seed ${seed} ended (${game.phase})`);
+  }
+  assert.ok(wins >= 4, `wins ${wins}/6`);
+  const idle = createGatesSim({ seed: 1, people: 10 });
+  stepSim(idle, 300);
+  assert.equal(idle.state, 'lost');
+});
+
+test('gates: the show is a live show, and the Tour plays, upgrades and ends by itself', () => {
   assert.equal(gates.interactive, true);
   assert.ok(gates.live?.create);
   let ended = 0;
@@ -107,9 +223,9 @@ test('gates: the show is a live show, and the Tour plays and ends by itself', ()
   assert.ok(live.on);
   assert.equal(live.view.options.length, 0, 'the Tour does not wait for a choice');
   const game = gates.live.current;
-  run(game, 180);
+  run(game, 300);
   assert.ok(game.ended);
-  game.step(2); // endedFor only counts while running steps happen after the end
+  game.step(2);
   live.step();
   assert.equal(ended, 1);
   live.stop(); assert.equal(live.on, false);

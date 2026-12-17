@@ -1,7 +1,7 @@
-// 數字門大作戰's venue, by gkmike: the runner track the live game (shows/gates.js) is played on.
-// It only draws what the simulation says: the squad, the gate pairs, the enemies, the boss, and
-// every effect (tracers, muzzle flashes, sparks, explosions, floating numbers, confetti).
-// Everything is pooled and procedural — no pictures to fetch, and a phone can draw it.
+// 數字門大作戰's venue, by gkmike: a fixed defence field for the live game (shows/gates.js).
+// The camera and ground do not move; Luna and many tiny soldiers hold one spot, enemies walk in
+// from far away in large numbers. It only draws what the simulation says. Soldiers, enemies,
+// bullets and particles are instanced/pooled so 100+ enemies draw cheaply on a phone.
 import { place } from '../show-kit/place.js?v=0.18.7';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -14,7 +14,7 @@ export default {
     p.air(0xbfe3ff, 0x6f9a5e, 1.05); p.sun(0xfff1dc, 2, [5, 9, 6], 11);
     const muzzleLight = p.lamp(0xffc93e, 0, [0, 1, 0], 6);
 
-    // Sky: a gradient backdrop with a sun glow, mountains and drifting clouds.
+    // Sky backdrop, sun glow, mountains, clouds — all still.
     const skyCanvas = document.createElement('canvas'); skyCanvas.width = 64; skyCanvas.height = 256;
     const sg = skyCanvas.getContext('2d'), grad = sg.createLinearGradient(0, 0, 0, 256);
     grad.addColorStop(0, '#3d8fd1'); grad.addColorStop(.55, '#8ec9ee'); grad.addColorStop(1, '#dff3ff');
@@ -34,75 +34,113 @@ export default {
     for (let i = 0; i < 7; i++) p.cone(i % 2 ? 0x5b8a72 : 0x4a7a63, 4.5 + (i % 3) * 1.6, 6 + (i % 3) * 2.2, [-24 + i * 8, 2.6, -40], { shadow: false });
     const clouds = [];
     for (let i = 0; i < (low ? 5 : 9); i++) {
-      const c = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffffff, transparent: true, opacity: .55, fog: false, depthWrite: false }));
+      const c = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffffff, transparent: true, opacity: .5, fog: false, depthWrite: false }));
       c.scale.set(7 + i % 4 * 2, 2.2, 1); c.position.set(-22 + i * 5.5, 9 + (i % 3) * 2.4, -42);
       p.group.add(c); clouds.push(c);
     }
 
-    // Ground and track: grass, a blue runway, scrolling lane dashes and glowing edge lights.
+    // Static field: grass, a blue defence lane, fixed dashes, edge lights, trees, sandbags.
     p.floor(0x74b45e, [70, 90]);
-    const track = p.box(0x3f66a8, [4.7, .05, 70], [0, .025, -24], { shadow: false });
-    track.material = new THREE.MeshStandardMaterial({ color: 0x3f66a8, roughness: .55 });
-    for (const s of [-1, 1]) p.box(0xffd34d, [.12, .07, 70], [s * 2.32, .04, -24], { emissive: 0xffb52e, emissiveIntensity: .8, shadow: false });
-    const dashCount = low ? 26 : 40;
-    const dashes = new THREE.InstancedMesh(new THREE.BoxGeometry(.1, .02, .85),
-      new THREE.MeshBasicMaterial({ color: 0xeaf4ff }), dashCount * 3);
-    dashes.instanceMatrix.setUsage(THREE.DynamicDrawUsage); p.group.add(dashes);
-    const lightCount = low ? 18 : 28;
-    const edgeLights = new THREE.InstancedMesh(new THREE.SphereGeometry(.09, 8, 6),
-      new THREE.MeshBasicMaterial({ color: 0xffe27a }), lightCount * 2);
-    edgeLights.instanceMatrix.setUsage(THREE.DynamicDrawUsage); p.group.add(edgeLights);
-    const treeCount = low ? 14 : 22;
-    const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(.09, .12, .8, 7), p.paint(0x6e5236), treeCount * 2);
-    const crowns = new THREE.InstancedMesh(new THREE.ConeGeometry(.62, 1.7, 9), p.paint(0x2f7d4e), treeCount * 2);
-    trunks.instanceMatrix.setUsage(THREE.DynamicDrawUsage); crowns.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    p.group.add(trunks, crowns);
+    const lane = p.box(0x3f66a8, [5.4, .05, 46], [0, .025, -17], { shadow: false });
+    lane.material = new THREE.MeshStandardMaterial({ color: 0x3f66a8, roughness: .55 });
+    for (const s of [-1, 1]) p.box(0xffd34d, [.12, .07, 46], [s * 2.68, .04, -17], { emissive: 0xffb52e, emissiveIntensity: .8, shadow: false });
     const dummy = new THREE.Object3D();
+    const dashGeo = new THREE.BoxGeometry(.09, .02, .8);
+    const dashes = new THREE.InstancedMesh(dashGeo, new THREE.MeshBasicMaterial({ color: 0xeaf4ff }), 3 * 24);
+    let di = 0;
+    for (const lx of [-1.7, 0, 1.7]) for (let i = 0; i < 24; i++) {
+      dummy.position.set(lx, .06, 4 - i * 1.8); dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(1);
+      dummy.updateMatrix(); dashes.setMatrixAt(di++, dummy.matrix);
+    }
+    p.group.add(dashes);
+    const edgeLights = new THREE.InstancedMesh(new THREE.SphereGeometry(.09, 8, 6),
+      new THREE.MeshBasicMaterial({ color: 0xffe27a }), 2 * 20);
+    edgeLights.instanceMatrix.setUsage(THREE.DynamicDrawUsage); p.group.add(edgeLights);
+    const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(.09, .12, .8, 7), p.paint(0x6e5236), 36);
+    const crowns = new THREE.InstancedMesh(new THREE.ConeGeometry(.62, 1.7, 9), p.paint(0x2f7d4e), 36);
+    let ti = 0;
+    for (const s of [-1, 1]) for (let i = 0; i < 18; i++) {
+      const z = 6 - i * 2.7, x = s * (3.8 + (i % 3) * .9);
+      dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(.9 + (i % 4) * .18);
+      dummy.position.set(x, .4, z); dummy.updateMatrix(); trunks.setMatrixAt(ti, dummy.matrix);
+      dummy.position.set(x, 1.6, z); dummy.updateMatrix(); crowns.setMatrixAt(ti, dummy.matrix);
+      ti++;
+    }
+    p.group.add(trunks, crowns);
+    // Sandbag line the formation stands behind.
+    const bags = new THREE.InstancedMesh(new THREE.SphereGeometry(.22, 9, 7), p.paint(0xb59a68), 26);
+    for (let i = 0; i < 26; i++) {
+      dummy.position.set(-2.9 + (i % 13) * .48, .16 + Math.floor(i / 13) * .26, .95);
+      dummy.scale.set(1.25, .62, .8); dummy.rotation.set(0, (i % 5) * .3, 0);
+      dummy.updateMatrix(); bags.setMatrixAt(i, dummy.matrix);
+    }
+    dummy.scale.setScalar(1); dummy.rotation.set(0, 0, 0);
+    p.group.add(bags);
 
-    // A figure: capsule body, head, swinging legs, a gun. Squad blue, enemies red.
+    // Tiny soldiers: instanced bodies + heads + guns, up to 60 in a formation grid.
+    const SOLDIERS = 60;
+    const soldierBody = new THREE.InstancedMesh(new THREE.CapsuleGeometry(.085, .2, 3, 8),
+      new THREE.MeshStandardMaterial({ roughness: .6 }), SOLDIERS);
+    const soldierHead = new THREE.InstancedMesh(new THREE.SphereGeometry(.075, 9, 7),
+      new THREE.MeshStandardMaterial({ color: 0xf2c9a0, roughness: .7 }), SOLDIERS);
+    const soldierGun = new THREE.InstancedMesh(new THREE.BoxGeometry(.03, .03, .3), p.paint(0x2c333c), SOLDIERS);
+    for (const m of [soldierBody, soldierHead, soldierGun]) {
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.frustumCulled = false; p.group.add(m);
+    }
+    const tmpColor = new THREE.Color();
+    for (let i = 0; i < SOLDIERS; i++) soldierBody.setColorAt(i, tmpColor.setHex(i % 5 ? 0x2e7fe8 : 0x63b3ff));
+    soldierBody.instanceColor.needsUpdate = true;
+    const soldierHome = i => {
+      const row = Math.floor(i / 10), col = i % 10;
+      return [(col - 4.5) * .27 + (row % 2) * .1, 1.35 + row * .34];
+    };
+
+    // Enemies: instanced bodies/heads/accessories with per-instance colour, up to 140.
+    const FOES = 140;
+    const foeBody = new THREE.InstancedMesh(new THREE.CapsuleGeometry(.17, .46, 3, 9),
+      new THREE.MeshStandardMaterial({ roughness: .6 }), FOES);
+    const foeHead = new THREE.InstancedMesh(new THREE.SphereGeometry(.15, 10, 8),
+      new THREE.MeshStandardMaterial({ roughness: .7 }), FOES);
+    const foeHat = new THREE.InstancedMesh(new THREE.ConeGeometry(.17, .34, 8),
+      new THREE.MeshStandardMaterial({ roughness: .5, emissiveIntensity: .35 }), FOES);
+    const foeShield = new THREE.InstancedMesh(new THREE.SphereGeometry(.62, 14, 10),
+      new THREE.MeshBasicMaterial({ color: 0x66c2ff, transparent: true, opacity: .3, depthWrite: false }), FOES);
+    const foeBar = new THREE.InstancedMesh(new THREE.PlaneGeometry(.6, .08),
+      new THREE.MeshBasicMaterial({ color: 0xff5a5a }), FOES);
+    for (const m of [foeBody, foeHead, foeHat, foeShield, foeBar]) {
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.frustumCulled = false; p.group.add(m);
+    }
+    const FOE_COLORS = { normal: 0xe84a4a, fast: 0xff9f2e, zigzag: 0x9b59d0, tank: 0x8a2f3a, splitter: 0x2ec4a6, shield: 0x3e7fe8, spitter: 0x7bc62e, bomber: 0x333a45, healer: 0xff6b9d, mini: 0x63e6c8 };
+    const HAT_COLORS = { normal: 0x7a1f2b, fast: 0xffd34d, zigzag: 0xd9a7ff, tank: 0xcfd8e3, splitter: 0xa7fff0, shield: 0xbfe3ff, spitter: 0xd8ff7a, bomber: 0xff4757, healer: 0xffffff, mini: 0xa7fff0 };
+
+    // The boss: one big figure with crown spikes and an HP bar.
     const figure = (body, skin = 0xf2c9a0) => {
       const g = new THREE.Group();
-      const mat = new THREE.MeshStandardMaterial({ color: body, roughness: .6, emissive: body, emissiveIntensity: .08 });
+      const mat = new THREE.MeshStandardMaterial({ color: body, roughness: .6, emissive: body, emissiveIntensity: .1 });
       const torso = new THREE.Mesh(new THREE.CapsuleGeometry(.17, .46, 3, 10), mat);
       torso.position.y = .62; torso.castShadow = true;
       const head = new THREE.Mesh(new THREE.SphereGeometry(.15, 12, 9), p.paint(skin));
       head.position.y = 1.16; head.castShadow = true;
-      const gun = new THREE.Mesh(new THREE.BoxGeometry(.06, .06, .52), p.paint(0x2c333c));
-      gun.position.set(.2, .82, -.32);
       const legs = [-1, 1].map(s => {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(.11, .46, .11), p.paint(0x2c3e63));
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(.11, .46, .11), p.paint(0x4a2430));
         leg.geometry.translate(0, -.2, 0); leg.position.set(s * .1, .42, 0); g.add(leg); return leg;
       });
-      g.add(torso, head, gun); g.userData = { mat, legs, gun };
+      g.add(torso, head); g.userData = { mat, legs };
       p.group.add(g); return g;
     };
-    const squad = Array.from({ length: 30 }, (_, i) => {
-      const g = figure(i % 5 ? 0x2e7fe8 : 0x63b3ff);
-      const row = Math.floor(i / 6), col = i % 6;
-      g.userData.home = [(col - 2.5) * .5 + (row % 2) * .18, 1.05 + row * .58];
-      return g;
-    });
-    const enemies = Array.from({ length: low ? 22 : 34 }, () => {
-      const g = figure(0xe84a4a);
-      g.rotation.y = Math.PI;
-      const barBg = new THREE.Mesh(new THREE.PlaneGeometry(.62, .09), new THREE.MeshBasicMaterial({ color: 0x40131a, transparent: true, opacity: .8 }));
-      const bar = new THREE.Mesh(new THREE.PlaneGeometry(.58, .06), new THREE.MeshBasicMaterial({ color: 0xff5a5a }));
-      barBg.position.y = 1.52; bar.position.set(0, 1.52, .012); g.add(barBg, bar);
-      g.userData.bar = bar; g.visible = false; return g;
-    });
     const boss = figure(0xb52e3e);
     boss.rotation.y = Math.PI;
     for (let i = 0; i < 5; i++) {
-      const spike = new THREE.Mesh(new THREE.ConeGeometry(.09, .4, 6), p.paint(0xffd34d, { emissive: 0xffb52e, emissiveIntensity: .5 }));
-      spike.position.set((i - 2) * .14, 1.42, 0); boss.add(spike);
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(.09, .42, 6), p.paint(0xffd34d, { emissive: 0xffb52e, emissiveIntensity: .6 }));
+      spike.position.set((i - 2) * .15, 1.44, 0); boss.add(spike);
     }
     const bossBarBg = new THREE.Mesh(new THREE.PlaneGeometry(2.6, .2), new THREE.MeshBasicMaterial({ color: 0x40131a, transparent: true, opacity: .85 }));
     const bossBar = new THREE.Mesh(new THREE.PlaneGeometry(2.5, .14), new THREE.MeshBasicMaterial({ color: 0xff3b57 }));
-    bossBarBg.position.y = 1.78; bossBar.position.set(0, 1.78, .012); boss.add(bossBarBg, bossBar);
+    bossBarBg.position.y = 1.82; bossBar.position.set(0, 1.82, -.02); boss.add(bossBarBg, bossBar);
     boss.visible = false;
 
-    // Gate pairs (three on screen at once): glowing frame, translucent panel, big number board.
-    const gatePool = Array.from({ length: 6 }, () => {
+    // Descending gate pair: glowing frames, translucent panels, big number boards.
+    const gatePool = Array.from({ length: 4 }, () => {
       const g = new THREE.Group();
       const frameMat = new THREE.MeshStandardMaterial({ color: 0x2e7fe8, emissive: 0x2e7fe8, emissiveIntensity: 1.1, roughness: .4 });
       const panelMat = new THREE.MeshStandardMaterial({ color: 0x2e7fe8, transparent: true, opacity: .26, emissive: 0x2e7fe8, emissiveIntensity: .55, side: THREE.DoubleSide, depthWrite: false });
@@ -140,34 +178,47 @@ export default {
       slot.tex.needsUpdate = true;
     };
 
-    // Bullets: glowing tracers, one instanced draw.
-    const bulletCount = low ? 70 : 120;
-    const bullets = new THREE.InstancedMesh(new THREE.BoxGeometry(.035, .035, .62),
-      new THREE.MeshBasicMaterial({ color: 0xffe98a }), bulletCount);
+    // Bullets (colour/size follow upgrades), enemy spit, chain-lightning lines.
+    const bulletMat = new THREE.MeshBasicMaterial({ color: 0xffe98a });
+    const bullets = new THREE.InstancedMesh(new THREE.BoxGeometry(.035, .035, .62), bulletMat, 300);
     bullets.instanceMatrix.setUsage(THREE.DynamicDrawUsage); bullets.frustumCulled = false; p.group.add(bullets);
-    // Muzzle flashes: additive sprites at the squad's guns.
+    const spits = new THREE.InstancedMesh(new THREE.SphereGeometry(.13, 9, 7),
+      new THREE.MeshBasicMaterial({ color: 0xa6ff4d }), 80);
+    spits.instanceMatrix.setUsage(THREE.DynamicDrawUsage); spits.frustumCulled = false; p.group.add(spits);
+    const chainGeo = new THREE.BufferGeometry();
+    const chainPos = new Float32Array(24 * 2 * 3);
+    chainGeo.setAttribute('position', new THREE.BufferAttribute(chainPos, 3).setUsage(THREE.DynamicDrawUsage));
+    const chains = new THREE.LineSegments(chainGeo, new THREE.LineBasicMaterial({ color: 0x9be7ff, transparent: true, opacity: .95 }));
+    chains.frustumCulled = false; p.group.add(chains);
+    const chainLife = new Float32Array(24); let chainAt = 0;
+    const blastRings = Array.from({ length: 10 }, () => {
+      const m = new THREE.Mesh(new THREE.RingGeometry(.8, 1, 28),
+        new THREE.MeshBasicMaterial({ color: 0xffa53c, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false }));
+      m.rotation.x = -Math.PI / 2; m.position.y = .12; p.group.add(m);
+      return { m, life: 0, radius: 1 };
+    });
+    let ringAt = 0;
     const flashes = Array.from({ length: low ? 10 : 18 }, () => {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffd34d, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
-      s.scale.setScalar(.55); p.group.add(s); return { s, life: 0 };
+      s.scale.setScalar(.5); p.group.add(s); return { s, life: 0 };
     });
     let flashAt = 0;
-    // Particles: one Points pool for sparks, explosions, gate bursts and confetti.
-    const pCount = low ? 380 : 700;
+    // Particles: one Points pool.
+    const pCount = low ? 500 : 900;
     const pPos = new Float32Array(pCount * 3), pCol = new Float32Array(pCount * 3);
     const parts = Array.from({ length: pCount }, () => ({ life: 0, x: 0, y: -9, z: 0, vx: 0, vy: 0, vz: 0, grav: 0 }));
     let pAt = 0;
     const pGeo = new THREE.BufferGeometry();
     pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3).setUsage(THREE.DynamicDrawUsage));
     pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3).setUsage(THREE.DynamicDrawUsage));
-    const points = new THREE.Points(pGeo, new THREE.PointsMaterial({ size: .14, vertexColors: true, transparent: true, opacity: .95, depthWrite: false, blending: THREE.AdditiveBlending }));
+    const points = new THREE.Points(pGeo, new THREE.PointsMaterial({ size: .15, vertexColors: true, transparent: true, opacity: .95, depthWrite: false, blending: THREE.AdditiveBlending }));
     points.frustumCulled = false; p.group.add(points);
-    const tmpColor = new THREE.Color();
     const burst = (x, y, z, n, color, speed, up = 2.4, grav = 5.5, life = .75) => {
       tmpColor.set(color);
       for (let i = 0; i < n; i++) {
         const at = pAt, q = parts[at]; pAt = (pAt + 1) % pCount;
         const a = Math.random() * 6.283, r = (0.25 + Math.random() * .75) * speed;
-        q.life = life * (.55 + Math.random() * .7); q.max = q.life;
+        q.life = life * (.55 + Math.random() * .7);
         q.x = x; q.y = y; q.z = z;
         q.vx = Math.cos(a) * r; q.vz = Math.sin(a) * r; q.vy = Math.random() * up;
         q.grav = grav;
@@ -176,8 +227,7 @@ export default {
       }
       pGeo.attributes.color.needsUpdate = true;
     };
-    // Floating numbers: a small pool of text sprites that rise and fade.
-    const floaters = Array.from({ length: 8 }, () => {
+    const floaters = Array.from({ length: 10 }, () => {
       const c = document.createElement('canvas'); c.width = 512; c.height = 192;
       const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0, depthWrite: false }));
@@ -189,7 +239,7 @@ export default {
       const f = floaters[floatAt]; floatAt = (floatAt + 1) % floaters.length;
       const g = f.canvas.getContext('2d');
       g.clearRect(0, 0, 512, 192);
-      g.font = '900 104px "PingFang TC","Noto Sans TC",sans-serif';
+      g.font = '900 92px "PingFang TC","Noto Sans TC",sans-serif';
       g.textAlign = 'center'; g.textBaseline = 'middle';
       g.lineWidth = 16; g.strokeStyle = 'rgba(10,25,50,.9)'; g.strokeText(text, 256, 98);
       g.fillStyle = color; g.fillText(text, 256, 98);
@@ -198,62 +248,66 @@ export default {
     };
 
     let lastT = 0, confettiAt = 0;
+    const hide = (mesh, i) => {
+      dummy.position.set(0, -9, 0); dummy.scale.setScalar(.001); dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix(); mesh.setMatrixAt(i, dummy.matrix);
+    };
     return p.done({
-      sky: 0x8ec9ee, fog: [18, 44],
+      sky: 0x8ec9ee, fog: [20, 46],
       update(second, now) {
         const sim = now.sim, phase = now.phase || 'ready';
         const dt = clamp(second - lastT, 0, .05); lastT = second;
-        const dist = sim ? sim.dist : 0, sx = sim ? sim.x : 0, people = sim ? sim.people : 10;
-        const t = sim ? sim.time : second;
-        // Scrolling track furniture, wrapped around the squad.
-        let di = 0;
-        for (const lx of [-1.45, 0, 1.45]) for (let i = 0; i < dashCount; i++) {
-          const z = 6 - ((i * 1.8 + dist) % (dashCount * 1.8));
-          dummy.position.set(lx, .06, z); dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(1);
-          dummy.updateMatrix(); dashes.setMatrixAt(di++, dummy.matrix);
-        }
-        dashes.instanceMatrix.needsUpdate = true;
+        const sx = sim ? sim.x : 0, people = sim ? sim.people : 10, t = sim ? sim.time : second;
         let li = 0;
-        for (const s of [-1, 1]) for (let i = 0; i < lightCount; i++) {
-          const z = 6 - ((i * 2.6 + dist) % (lightCount * 2.6));
-          dummy.position.set(s * 2.32, .22 + Math.sin(second * 6 + i) * .015, z);
+        for (const s of [-1, 1]) for (let i = 0; i < 20; i++) {
+          dummy.position.set(s * 2.68, .22 + Math.sin(second * 6 + i) * .015, 5 - i * 2.4);
           dummy.scale.setScalar(1 + Math.sin(second * 7 + i * 1.7) * .22); dummy.rotation.set(0, 0, 0);
           dummy.updateMatrix(); edgeLights.setMatrixAt(li++, dummy.matrix);
         }
         edgeLights.instanceMatrix.needsUpdate = true;
-        let ti = 0;
-        for (const s of [-1, 1]) for (let i = 0; i < treeCount; i++) {
-          const z = 8 - ((i * 3.4 + dist) % (treeCount * 3.4)), x = s * (3.6 + (i % 3) * .8);
-          dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(.85 + (i % 4) * .16);
-          dummy.position.set(x, .4, z); dummy.updateMatrix(); trunks.setMatrixAt(ti, dummy.matrix);
-          dummy.position.set(x, 1.55, z); dummy.updateMatrix(); crowns.setMatrixAt(ti, dummy.matrix);
-          ti++;
-        }
-        trunks.instanceMatrix.needsUpdate = true; crowns.instanceMatrix.needsUpdate = true;
-        clouds.forEach((c, i) => { c.position.x = -24 + ((i * 5.5 + second * .35) % 50); });
+        clouds.forEach((c, i) => { c.position.x = -24 + ((i * 5.5 + second * .3) % 50); });
 
-        // Events from the simulation become effects.
         if (sim) for (const e of sim.events.splice(0)) {
-          const z = e.dist == null ? .4 : -(e.dist - dist);
+          const z = e.z == null ? .4 : -e.z;
           if (e.type === 'muzzle') {
             const f = flashes[flashAt]; flashAt = (flashAt + 1) % flashes.length;
-            f.s.position.set(e.x, .86, .35); f.life = .07; f.s.material.opacity = .95;
-            muzzleLight.position.set(sx, 1.1, -.4); muzzleLight.intensity = 7;
-          } else if (e.type === 'spark') burst(e.x, .9, z, 5, 0xffd34d, 1.6, 1.6, 6, .4);
-          else if (e.type === 'boom') { burst(e.x, .8, z, e.big ? 30 : 14, 0xff7a3c, 3.2, 3.4); burst(e.x, .8, z, 12, 0xff4757, 2.2, 2.6); }
+            f.s.position.set(sx + (Math.random() * 1.6 - .8), .42, .55); f.life = .07; f.s.material.opacity = .95;
+            muzzleLight.position.set(sx, .9, -.4); muzzleLight.intensity = 6;
+          } else if (e.type === 'spark') burst(e.x, .7, z, 4, sim.weapon.frost ? 0x9be7ff : 0xffd34d, 1.5, 1.5, 6, .35);
+          else if (e.type === 'boom') {
+            const col = e.kind === 'bomber' ? 0xff6b2e : e.kind === 'splitter' || e.kind === 'mini' ? 0x2ec4a6 : 0xff7a3c;
+            burst(e.x, .6, z, e.big ? 30 : 12, col, 3, 3.2); burst(e.x, .6, z, 10, 0xff4757, 2, 2.4);
+          } else if (e.type === 'blast') {
+            const r = blastRings[ringAt]; ringAt = (ringAt + 1) % blastRings.length;
+            r.m.position.x = e.x; r.m.position.z = z; r.radius = e.radius; r.life = .32;
+            burst(e.x, .5, z, 14, 0xffa53c, 2.6, 2.6, 5, .5);
+          } else if (e.type === 'chain') {
+            const at = chainAt; chainAt = (chainAt + 1) % 24; chainLife[at] = .16;
+            const j = at * 6, midX = (e.x1 + e.x2) / 2 + (Math.random() - .5) * .5, midZ = -(e.z1 + e.z2) / 2;
+            chainPos.set([e.x1, .8, -e.z1, midX, 1.15, midZ], j);
+            // Second segment reuses the next slot for a jagged look.
+            const at2 = chainAt; chainAt = (chainAt + 1) % 24; chainLife[at2] = .16;
+            chainPos.set([midX, 1.15, midZ, e.x2, .8, -e.z2], at2 * 6);
+            chainGeo.attributes.position.needsUpdate = true;
+          } else if (e.type === 'shieldHit') burst(e.x, .8, z, 3, 0x66c2ff, 1.2, 1.2, 4, .3);
+          else if (e.type === 'shieldBreak') { burst(e.x, .8, z, 22, 0x66c2ff, 2.8, 3); floatText('護盾破裂!', e.x, 1.9, z, '#9be7ff'); }
+          else if (e.type === 'heal') burst(e.x, 1, z, 3, 0x7be495, .7, 1.6, -1, .6);
+          else if (e.type === 'spit') burst(e.x, .8, z, 5, 0xa6ff4d, 1, 1.4, 4, .4);
           else if (e.type === 'gate') {
             burst(e.x, 1.5, 0, 42, e.good ? 0x3ec6ff : 0xff4757, 3.4, 3.8, 4.5, .95);
             floatText(`${e.label}  ${e.delta >= 0 ? '+' : ''}${e.delta}`, e.x, 2.9, -.6, e.good ? '#7ce7ff' : '#ff8a94');
           } else if (e.type === 'gateUp') { burst(e.x, 1.8, z, 10, 0x7ce7ff, 1.8, 2); floatText(e.label, e.x, 3.1, z, '#aef3ff'); }
-          else if (e.type === 'hurt') { burst(e.x, .9, .3, 22, 0xff4757, 2.6, 3); floatText(`−${e.loss}`, sx, 2.5, .2, '#ff8a94'); }
+          else if (e.type === 'hurt') { burst(e.x, .6, .3, 22, 0xff4757, 2.6, 3); floatText(`−${e.loss}`, sx, 2.2, .2, '#ff8a94'); }
+          else if (e.type === 'levelup') { burst(sx, 1.4, .4, 36, 0xffd34d, 3, 4.2, 4, 1); floatText(`Lv.${e.level}!`, sx, 2.7, .2, '#ffe27a'); }
+          else if (e.type === 'upgrade') floatText(e.label, sx, 2.7, .2, '#aef3ff');
           else if (e.type === 'charge') burst(e.x, 1.2, z, 18, 0xffb52e, 2.4, 2.4);
+          else if (e.type === 'boss') floatText('👹 巨型敵人!', 0, 3.4, -14, '#ff8a94');
           else if (e.type === 'won') for (const c of [0xffd34d, 0x3ec6ff, 0xff6b9d, 0x7be495]) burst(sx, 2.2, -2, 36, c, 4.2, 5.2, 4.2, 1.5);
         }
         if (phase === 'won' && second > confettiAt) {
           confettiAt = second + .55;
           burst(sx + (Math.random() * 4 - 2), 3.4, -1.5, 26, [0xffd34d, 0x3ec6ff, 0xff6b9d, 0x7be495][Math.floor(Math.random() * 4)], 2.6, 1.2, 3.4, 1.6);
         }
-        // Particles and floaters age.
         parts.forEach((q, i) => {
           if (q.life > 0) {
             q.life -= dt; q.vy -= q.grav * dt;
@@ -265,48 +319,82 @@ export default {
         for (const f of flashes) { f.life -= dt; f.s.material.opacity = Math.max(0, f.life / .07) * .95; }
         muzzleLight.intensity = Math.max(0, muzzleLight.intensity - dt * 90);
         for (const f of floaters) if (f.life > 0) {
-          f.life -= dt; f.s.position.y += dt * 1.15;
+          f.life -= dt; f.s.position.y += dt * 1.1;
           f.s.material.opacity = clamp(f.life / .45, 0, 1);
         }
+        for (const r of blastRings) {
+          r.life -= dt;
+          const k = clamp(1 - r.life / .32, 0, 1);
+          r.m.scale.setScalar(Math.max(.01, r.radius * k));
+          r.m.material.opacity = r.life > 0 ? .75 * (1 - k) : 0;
+        }
+        let chainDirty = false;
+        for (let i = 0; i < 24; i++) if (chainLife[i] > 0) {
+          chainLife[i] -= dt;
+          if (chainLife[i] <= 0) { chainPos.fill(-9, i * 6, i * 6 + 6); chainDirty = true; }
+        }
+        if (chainDirty) chainGeo.attributes.position.needsUpdate = true;
 
-        // The squad: as many figures as the count (capped), bobbing, legs swinging, popping in on a gain.
-        const shown = clamp(people, 0, 30), gainAge = sim ? t - sim.lastGainAt : 9;
-        squad.forEach((g, i) => {
-          g.visible = i < shown;
-          if (!g.visible) return;
-          const [hx, hz] = g.userData.home;
-          const run = phase === 'running' ? 1 : .25;
-          g.position.set(sx + hx, Math.abs(Math.sin(t * 9 * run + i * 1.31)) * .075 * run, hz);
-          g.rotation.z = sim ? clamp(-sim.vx * .028, -.22, .22) : 0;
-          const pop = gainAge < .5 ? 1 + Math.sin(clamp(gainAge * 2 - i * .012, 0, 1) * Math.PI) * .3 : 1;
-          g.scale.setScalar(pop);
-          const swing = Math.sin(t * 9 * run + i * 1.31) * .75 * run;
-          g.userData.legs[0].rotation.x = swing; g.userData.legs[1].rotation.x = -swing;
-          g.userData.mat.emissiveIntensity = sim && sim.flash > 0 ? .08 + sim.flash * .5 : .08;
-        });
-        // Enemies and the boss, with hit flash and HP bars.
+        // Tiny soldiers in formation around Luna, leaning with the slide, popping in on a gain.
+        const shown = clamp(people, 0, SOLDIERS), gainAge = sim ? t - sim.lastGainAt : 9;
+        const lean = sim ? clamp(-sim.vx * .05, -.3, .3) : 0;
+        for (let i = 0; i < SOLDIERS; i++) {
+          if (i >= shown) { hide(soldierBody, i); hide(soldierHead, i); hide(soldierGun, i); continue; }
+          const [hx, hz] = soldierHome(i);
+          const bob = phase === 'running' ? Math.abs(Math.sin(t * 10 + i * 1.31)) * .035 : 0;
+          const pop = gainAge < .5 ? 1 + Math.sin(clamp(gainAge * 2 - i * .008, 0, 1) * Math.PI) * .45 : 1;
+          dummy.rotation.set(0, 0, lean); dummy.scale.setScalar(pop);
+          dummy.position.set(sx + hx, .3 + bob, hz); dummy.updateMatrix(); soldierBody.setMatrixAt(i, dummy.matrix);
+          dummy.position.set(sx + hx - lean * .2, .62 + bob, hz); dummy.updateMatrix(); soldierHead.setMatrixAt(i, dummy.matrix);
+          dummy.rotation.set(0, 0, 0); dummy.position.set(sx + hx + .11, .42 + bob, hz - .2);
+          dummy.updateMatrix(); soldierGun.setMatrixAt(i, dummy.matrix);
+        }
+        soldierBody.instanceMatrix.needsUpdate = true;
+        soldierHead.instanceMatrix.needsUpdate = true;
+        soldierGun.instanceMatrix.needsUpdate = true;
+
+        // The swarm, each kind its own colour and hat; bombers blink as they close in.
         const foes = sim ? sim.enemies : [];
-        enemies.forEach((g, i) => {
+        for (let i = 0; i < FOES; i++) {
           const e = foes[i];
-          g.visible = Boolean(e);
-          if (!e) return;
-          const z = -(e.dist - dist);
-          g.position.set(e.x, Math.abs(Math.sin(t * 8 + e.wob)) * .06, z);
-          g.scale.setScalar(e.scale);
-          g.rotation.z = Math.sin(t * 6 + e.wob) * .09;
-          const swing = Math.sin(t * 8 + e.wob) * .7;
-          g.userData.legs[0].rotation.x = swing; g.userData.legs[1].rotation.x = -swing;
-          g.userData.mat.emissive.setHex(e.flash > .4 ? 0xffffff : 0xe84a4a);
-          g.userData.mat.emissiveIntensity = e.flash > .4 ? .95 : .1;
+          if (!e) { hide(foeBody, i); hide(foeHead, i); hide(foeHat, i); hide(foeShield, i); hide(foeBar, i); continue; }
+          const z = -e.z;
+          const bob = Math.abs(Math.sin(t * 8 + e.wob)) * .05 * e.scale;
+          const blink = e.type === 'bomber' && e.z < 6 && Math.sin(t * (e.z < 3 ? 22 : 11)) > 0;
+          const frozen = sim && t < e.slowUntil;
+          tmpColor.setHex(e.flash > .4 || blink ? 0xffffff : frozen ? 0x9be7ff : FOE_COLORS[e.type] || 0xe84a4a);
+          foeBody.setColorAt(i, tmpColor);
+          foeHead.setColorAt(i, tmpColor.setHex(e.flash > .4 ? 0xffffff : 0xf2c9a0));
+          foeHat.setColorAt(i, tmpColor.setHex(HAT_COLORS[e.type] || 0xffffff));
+          dummy.rotation.set(0, Math.PI, Math.sin(t * 6 + e.wob) * .08);
+          dummy.scale.setScalar(e.scale);
+          dummy.position.set(e.x, .62 * e.scale + bob, z); dummy.updateMatrix(); foeBody.setMatrixAt(i, dummy.matrix);
+          dummy.position.set(e.x, 1.16 * e.scale + bob, z); dummy.updateMatrix(); foeHead.setMatrixAt(i, dummy.matrix);
+          dummy.rotation.set(e.type === 'tank' ? 0 : .25, 0, 0);
+          dummy.scale.setScalar(e.scale * (e.type === 'tank' ? 1.5 : 1));
+          dummy.position.set(e.x, 1.42 * e.scale + bob, z); dummy.updateMatrix(); foeHat.setMatrixAt(i, dummy.matrix);
+          if (e.shieldHp > 0) {
+            dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(e.scale * (1 + Math.sin(t * 5 + e.wob) * .05));
+            dummy.position.set(e.x, .75 * e.scale, z); dummy.updateMatrix(); foeShield.setMatrixAt(i, dummy.matrix);
+          } else hide(foeShield, i);
           const k = clamp(e.hp / e.maxHp, 0, 1);
-          g.userData.bar.scale.x = Math.max(.01, k);
-          g.userData.bar.position.x = -(1 - k) * .29;
-          g.userData.bar.visible = k < 1;
-        });
+          if (k < 1 && e.z < 22) {
+            dummy.rotation.set(0, 0, 0); dummy.scale.set(Math.max(.02, k) * e.scale, e.scale, 1);
+            dummy.position.set(e.x - (1 - k) * .3 * e.scale, 1.62 * e.scale + bob, z);
+            dummy.updateMatrix(); foeBar.setMatrixAt(i, dummy.matrix);
+          } else hide(foeBar, i);
+        }
+        foeBody.instanceMatrix.needsUpdate = true; foeHead.instanceMatrix.needsUpdate = true;
+        foeHat.instanceMatrix.needsUpdate = true; foeShield.instanceMatrix.needsUpdate = true;
+        foeBar.instanceMatrix.needsUpdate = true;
+        if (foeBody.instanceColor) foeBody.instanceColor.needsUpdate = true;
+        if (foeHead.instanceColor) foeHead.instanceColor.needsUpdate = true;
+        if (foeHat.instanceColor) foeHat.instanceColor.needsUpdate = true;
+
         const b = sim?.boss;
-        boss.visible = Boolean(b && b.hp > 0 && b.dist - dist < 42);
+        boss.visible = Boolean(b && b.hp > 0);
         if (boss.visible) {
-          boss.position.set(b.x, Math.abs(Math.sin(t * 5.2)) * .09, -(b.dist - dist));
+          boss.position.set(b.x, Math.abs(Math.sin(t * 5.2)) * .09, -b.z);
           boss.scale.setScalar(b.scale * (1 + (b.flash > .4 ? .05 : 0)));
           boss.rotation.z = Math.sin(t * 3.4) * .06;
           const swing = Math.sin(t * 5.2) * .55;
@@ -316,31 +404,40 @@ export default {
           const k = clamp(b.hp / b.maxHp, 0, 1);
           bossBar.scale.x = Math.max(.01, k); bossBar.position.x = -(1 - k) * 1.25;
         }
-        // Gates ahead, nearest first; the chosen side glows as she nears it.
-        const ahead = sim ? sim.gates.filter(g => !g.passed && g.dist - dist > -2 && g.dist - dist < 44) : [];
+        const gates = sim ? sim.gates : [];
         gatePool.forEach((slot, i) => {
-          const gate = ahead[i];
+          const gate = gates[i];
           slot.g.visible = Boolean(gate);
           if (!gate) return;
           drawGate(slot, gate);
-          const z = -(gate.dist - dist);
-          slot.g.position.set(gate.side * 1.1, 0, z);
-          const near = clamp(1 - Math.abs(z) / 16, 0, 1);
+          slot.g.position.set(gate.side * 1.15, 0, -gate.z);
+          const near = clamp(1 - gate.z / 16, 0, 1);
           const chosen = (sx < 0 ? -1 : 1) === gate.side;
           slot.panelMat.opacity = .2 + near * .16 + (chosen ? near * .22 : 0) + Math.sin(second * 5 + i) * .035;
           slot.halo.material.opacity = .28 + near * .4;
-          slot.g.scale.setScalar(1 + near * .04);
         });
-        // Bullets.
+        // Bullet look follows the build: frost blue, blast orange, chain cyan, bigger with damage.
+        const w = sim?.weapon;
+        bulletMat.color.setHex(w?.chain ? 0x9be7ff : w?.blast ? 0xffa53c : w?.frost ? 0xbfe9ff : 0xffe98a);
         const shots = sim ? sim.bullets : [];
-        for (let i = 0; i < bulletCount; i++) {
+        for (let i = 0; i < 300; i++) {
           const b2 = shots[i];
-          if (b2) dummy.position.set(b2.x, .86, -(b2.dist - dist));
-          else dummy.position.set(0, -9, 0);
-          dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(1);
+          if (!b2) { hide(bullets, i); continue; }
+          dummy.position.set(b2.x, .45, -b2.z);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.setScalar(1 + (w ? Math.min(2, w.damage - 1) * .35 : 0));
           dummy.updateMatrix(); bullets.setMatrixAt(i, dummy.matrix);
         }
         bullets.instanceMatrix.needsUpdate = true;
+        const spitList = sim ? sim.spits : [];
+        for (let i = 0; i < 80; i++) {
+          const s = spitList[i];
+          if (!s) { hide(spits, i); continue; }
+          dummy.position.set(s.x, .55 + Math.sin(clamp(s.z / 9, 0, 1) * Math.PI) * .5, -s.z);
+          dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(1 + Math.sin(second * 14 + i) * .2);
+          dummy.updateMatrix(); spits.setMatrixAt(i, dummy.matrix);
+        }
+        spits.instanceMatrix.needsUpdate = true;
       },
     });
   },
