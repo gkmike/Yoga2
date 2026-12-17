@@ -19,16 +19,18 @@
 //   node scripts/release-test.mjs --issues     only up to the issue checks (a few minutes), for a new issue case
 //   node scripts/release-test.mjs --attach=9333 the installed app's own page instead (Android: adb forward
 //                                              tcp:9333 to the app's WebView, see scripts/android-release-test.sh)
+//   --level=<id>: of the levels only this one (after the rest of the checks).
 //   CHROMIUM_BIN=… to pick Chrome. Writes test-results/release/<device>/ (result.json, one picture
 //   per step) and exits 1 on any failure.
 import { createServer } from 'node:http';
 import { readFile, writeFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { findChrome } from './chrome.mjs';
 import { extname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { LEVELS } from '../src/levels/index.js';
+import { LEVELS, SHOWS } from '../src/levels/index.js';
 import { CHAPTERS } from '../src/levels/chapters.js';
-import { levelOrder, chapterMap } from '../src/coach/roam/level-layout.js';
+import { levelOrder, isLesson, chapterMap } from '../src/coach/roam/level-layout.js';
 import { loadCharacter } from '../tests/helpers/character.js';
 import { wristNotches } from '../tests/helpers/wrist.js';
 import { bellyDepth } from '../tests/helpers/belly.js';
@@ -45,12 +47,11 @@ const issuesOnly = process.argv.includes('--issues');
 const desktop = process.argv.includes('--desktop'), device = attach ? 'app' : desktop ? 'desktop' : 'phone';
 const root = resolve('.'), out = resolve('test-results/release', device);
 const port = 48100 + Math.floor(Math.random() * 50), debugPort = 9520 + Math.floor(Math.random() * 40);
-let chrome = process.env.CHROMIUM_BIN;
-if (!chrome) for (const c of ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser']) try { chrome = execFileSync('which', [c], { encoding: 'utf8' }).trim(); break; } catch { /* next */ }
-if (!chrome && process.platform === 'darwin') chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const chrome = findChrome();
 if (!chrome && !attach) { console.error('Set CHROMIUM_BIN to an installed Chrome/Chromium.'); process.exit(2); }
 
-const order = levelOrder(LEVELS, CHAPTERS), levels = order.filter(l => l.kind !== 'hall'), hall = order.find(l => l.kind === 'hall');
+const order = levelOrder(LEVELS, CHAPTERS), only = process.argv.find(a => a.startsWith('--level='))?.slice(8), levels = order.filter(l => isLesson(l) && (!only || l.id === only)), hall = order.find(l => l.kind === 'hall');
+const music = new Set(), asks = new Set(); for (const l of levels) if (l.show) { const show = (await SHOWS[l.show]()).default; if (show.assets?.audio) music.add(l.show); if (show.interactive) asks.add(l.show); }
 const spots = new Map(chapterMap(order, order[0].chapter, {}, { all: true }).gates.map(g => [g.id, g.spot]));
 const version = JSON.parse(await readFile(join(root, 'version.json'), 'utf8')).version;
 
@@ -215,7 +216,7 @@ try {
   const notOk = coachOk(shape).filter(r => !r.ok); check('the coach\'s GLB is OK (docs/COACH_GLB_OK.md)', notOk.length === 0, notOk);
   // Issue 488: the top is a racerback (「衣服很奇怪」): no flaps of it on the back's sides, measured on the GLB the
   // page serves, its texture decoded by the browser.
-  const i488 = await page(`${H} const f=${backFlaps.toString()}; const res=await fetch((document.documentElement.dataset.modelUrl||'./models/luna-v2.glb')+'?check=1'); if(!res.ok) throw new Error('the coach GLB: HTTP '+res.status); const glb=await res.arrayBuffer();
+  const i488 = await page(`${H} const f=${backFlaps.toString()}; const res=await fetch(new URL(document.documentElement.dataset.modelUrl||'./models/luna-v2.glb',location.href).href.split('?')[0]+'?check=1'); if(!res.ok) throw new Error('the coach GLB: HTTP '+res.status); const glb=await res.arrayBuffer();
     return await f(glb, async d=>{const bm=await createImageBitmap(new Blob([d],{type:'image/jpeg'})); const c=new OffscreenCanvas(bm.width,bm.height), x=c.getContext('2d'); x.drawImage(bm,0,0); return {width:bm.width,height:bm.height,data:x.getImageData(0,0,bm.width,bm.height).data};});`);
   check('issue 488: no flaps of the top on the back\'s sides', i488 && i488.points > 200 && i488.topShare < .15, i488);
   check('the top\'s hem is level and under the bust\'s fold (front and back within 5 mm, at 1.073 m or lower)', i488 && i488.hemFront < 1.073 && i488.hemBack < 1.073 && Math.abs(i488.hemFront - i488.hemBack) < .005, i488);
@@ -320,9 +321,10 @@ try {
   // Issue 337: with no tap since the page loaded a show waits for 點一下開始表演 (its sound would be lost);
   // after a tap (this page has had them) it starts at once.
   const i337 = await page(`${H} return {noTap:L.showNeedsTap({audio:true,tapped:false,context:'none'}),tapped:L.showNeedsTap({audio:true,tapped:true,context:'none'}),waiting:L.showWaitsForTap};`);
-  // Issue 337 (「放完音樂為什麼要關閉？下次進來又要再點」): when the phone pauses the sound (microphone), it starts again by itself.
-  const i337b = await page(`await window.__yoga2SoundPause?.(); const paused=window.__yoga2SoundContext?.(); const t=Date.now(); while(window.__yoga2SoundContext?.()!=='running'&&Date.now()-t<3000)await new Promise(r=>setTimeout(r,50)); return {paused,after:window.__yoga2SoundContext?.(),ms:Date.now()-t};`);
-  check('issue 337: a paused sound starts again by itself (no new tap)', i337b.paused === 'suspended' && i337b.after === 'running', i337b);
+  // Issue 337 (「放完音樂為什麼要關閉？下次進來又要再點」): stopped by the phone, the music starts again by itself when something is
+  // to be played (each show's sound probe below), and not before (issues 783, 784: it took the sound from her voice).
+  const i337b = await page(`await window.__yoga2SoundPause?.(); await new Promise(r=>setTimeout(r,1500)); return window.__yoga2SoundContext?.();`);
+  check('issues 783/784: with nothing to play, a paused sound is left alone', i337b === 'suspended', i337b);
   check('issue 337: a show waits for the first tap only when there has been none', i337.noTap === true && i337.tapped === false && i337.waiting === false, i337);
   // Issue 343: while the … menu is open the lesson pauses and the 3D takes no touch; closing resumes it.
   const i343 = await page(`${H} const m=document.getElementById('practice-settings'); document.getElementById('play').click(); await sleep(800);
@@ -364,9 +366,11 @@ try {
   check('issue 454: every coach material has the coach look (Studio or baked-lit), untouched by venue fog', i454.length > 0 && i454.every(m => m.look && m.fog === false && !m.normalMap), i454);
   // Issue 457 (「Yoga vs 原始圖」): the yoga room's long lens sees her face nearly straight on, as her
   // straight-on picture; the old 35° lens stood 3 m away at her middle and saw it 13° from below.
-  const i457 = await page(`await new Promise(r=>setTimeout(r,500)); const c=window.__yoga2Framing?.()?.camera; return c?{...c,playMode:document.documentElement.dataset.playMode||'off',faceBelowDeg:+(Math.atan2(1.6-c.y,c.flat)*180/Math.PI).toFixed(1)}:null;`);
+  // Measured in the yoga room: until 2026-12-17 the walk stood in the town here and the check passed without looking.
+  const i457 = await page(`const wait=ms=>new Promise(r=>setTimeout(r,ms)),mode=()=>document.documentElement.dataset.playMode||'off',out=mode()==='on',door=async to=>{document.getElementById('play-mode').click();for(let i=0;i<60&&mode()!==to;i++)await wait(250);await wait(1500);};
+    if(out)await door('off'); await wait(500); const c=window.__yoga2Framing?.()?.camera,seen=c?{...c,playMode:document.documentElement.dataset.playMode||'off',faceBelowDeg:+(Math.atan2(1.6-c.y,c.flat)*180/Math.PI).toFixed(1)}:null; if(out)await door('on'); return seen;`);
   // And level: back from the town the map's limit (at least 11° above the ground) left the front view 11° from above.
-  check('issue 457: the yoga room lens sees her face under 5° from below, level (long lens, not 35°)', i457 && (i457.playMode === 'on' || (i457.fov <= 15 && i457.faceBelowDeg < 5 && Math.abs(i457.heightDeg) <= 2)), i457);
+  check('issue 457: the yoga room lens sees her face under 5° from below, level (long lens, not 35°)', i457 && i457.playMode === 'off' && i457.fov <= 15 && i457.faceBelowDeg < 5 && Math.abs(i457.heightDeg) <= 2, i457);
   // Issue 227: the cheer dance runs with its music and ends on time (the clock, not the frames).
   const i227 = await page(`${H} const n=window.__plays.length, t0=Date.now(); await T.call('dance',{style:'homerun',seconds:6});
     // She turns to the camera first (homerun-turn), as far as she faces away: the dance and its music begin after that.
@@ -401,13 +405,13 @@ try {
     const i578 = await page(`${H} if(!(L.state.phase==='show'&&L.state.level==='${a.id}')){ await T.call('go_level',{number:${a.number}}); await until(()=>L.state.phase==='show'&&L.state.level==='${a.id}',180000); }
       await until(()=>L.showTime>2,20000); const m=document.getElementById('practice-settings'); const music=()=>window.__yoga2Sound?.()?.state||null;
       const P=()=>window.__yoga2Pause?.()||{}, F=()=>window.__yoga2FramesDrawn?.()??null; const t1=L.showTime; m.open=true; await sleep(300); const tOpen=L.showTime, mOpen=music(), held=P(), f1=F(); await sleep(3000); const t2=L.showTime, drawnOpen=F()-f1;
-      m.open=false; await sleep(2500); const t3=L.showTime, phase=L.state.phase, mAfter=music(), let_go=P(), f2=F(); await sleep(1500); await until(()=>F()>f2,10000); const drawnAfter=F()-f2;
+      m.open=false; const shut=performance.now(); await sleep(2500); const t3=L.showTime, ran=+((performance.now()-shut)/1000).toFixed(2), phase=L.state.phase, mAfter=music(), let_go=P(), f2=F(); await sleep(1500); await until(()=>F()>f2,10000); const drawnAfter=F()-f2;
       // No frames after the menu closed (the Mac stress run, 2026-12-15, once in 22 rounds): what the page was doing then.
       let why=null; if(drawnAfter===0){ const f3=F(), r0=performance.now(); let ticks=0; await new Promise(ok=>{ const tick=()=>{ ticks++; if(performance.now()-r0<1500) requestAnimationFrame(tick); else ok(); }; requestAnimationFrame(tick); });
         const log=JSON.parse(localStorage.getItem('yoga2.runtime.v1')||'{}').events||[];
         why={ hidden:document.hidden, visibility:document.visibilityState, pause:P(), menuOpen:m.open, phase:L.state.phase, showTime:L.showTime, framesLater:F()-f3, rafTicks:ticks, errors:log.filter(e=>/error|fail/i.test(e.type||'')).slice(-4) }; }
-      return {t1,tOpen,t2,t3,mOpen,mAfter,phase,held,let_go,drawnOpen,drawnAfter,why};`);
-    check('issue 578: the menu open stops the show; closed, it goes on from there', i578.phase === 'show' && Math.abs(i578.t2 - i578.tOpen) < .05 && i578.t3 > i578.t2 + 1.5 && i578.t3 < i578.t2 + 3.5, i578);
+      return {t1,tOpen,t2,t3,ran,mOpen,mAfter,phase,held,let_go,drawnOpen,drawnAfter,why};`);
+    check('issue 578: the menu open stops the show; closed, it goes on from there', i578.phase === 'show' && Math.abs(i578.t2 - i578.tOpen) < .05 && i578.t3 > i578.t2 + i578.ran - 1 && i578.t3 < i578.t2 + i578.ran + 1, i578); // against the time that really went by: a busy machine's 2.5 s were 8
     check('issue 578: the menu holds the one pause (lesson, levels, voice are its parts) and lets go of it', i578.held.paused === true && String(i578.held.reasons) === 'menu' && ['lesson', 'levels', 'voice'].every(n => i578.held.parts?.includes(n)) && i578.let_go.paused === false, { held: i578.held, let_go: i578.let_go });
     // Issue 627 (「去健身房失敗」): a code file the page will not load again (iOS 27) is told apart from a server that is down.
     const i627 = await page(`const C = window.__yoga2Code; if (!C) return { missing: true };
@@ -415,6 +419,14 @@ try {
       const other = await C.load('check', () => Promise.reject(new RangeError('x'))).then(() => 'loaded', e => e.why || e.name);
       return { why, other, answers: await C.serverAnswers() };`);
     check('issue 627: a code file that will not load again is told apart (the server answers → start the page again)', i627.why === 'remembered' && i627.other === 'RangeError' && i627.answers === true, i627);
+    // Issue 761 (「Can not load」, iPhone): her file broken off after a part goes on from there and comes out whole.
+    const i761 = await page(`const asked = [], events = []; let cut = false;
+      const broken = async (u, o) => { asked.push(o.headers?.Range || 'all'); const r = await fetch(u, o); if (cut) return r; cut = true;
+        const reader = r.body.getReader(); let n = 0; const body = new ReadableStream({ async pull(c) { if (n > 1e6) { reader.cancel(); return c.error(new TypeError('Load failed')); } const { done, value } = await reader.read(); if (done) return c.close(); n += value.length; c.enqueue(value); } });
+        return { ok: r.ok, status: r.status, headers: r.headers, body }; };
+      const data = new Uint8Array(await window.__yoga2CoachDownload({ fetch: broken, caches: null, onEvent: e => events.push(e.phase) }));
+      return { asked, events, size: data.length, says: new DataView(data.buffer).getUint32(8, true) };`);
+    check('issue 761: a broken coach download goes on from where it was and is whole', i761.size > 1e6 && i761.size === i761.says && i761.asked.length >= 2 && i761.events.includes('broken') && i761.events.at(-1) === 'done', i761);
     check('issue 618: the menu open, the 3D is not drawn (the last frame stays); closed, it draws again', i578.drawnOpen === 0 && i578.drawnAfter > 0, { drawnOpen: i578.drawnOpen, drawnAfter: i578.drawnAfter, ...(i578.why ? { why: i578.why } : {}) });
     // On the map she stands still mid-walk while the menu is open, and walks the rest after.
     const walk = await page(`${H} const m=document.getElementById('practice-settings'); const dist=(p,q)=>Math.hypot(p.x-q.x,p.z-q.z);
@@ -467,18 +479,30 @@ try {
       const r = ${byNext} ? (document.querySelector('#level-panel [data-level-action="next"]')?.click(), {text:'下一關'}) : await T.call('go_level',{number:${level.number}});
       const ok=await until(()=>{const p=L.state.phase+':'+(L.state.level||''); if(seen.at(-1)!==p)seen.push(p); return L.state.phase==='show'&&L.state.level==='${level.id}';},180000);
       await sleep(4000);
-      const want='${level.show || ''}', wa=window.__yoga2Sound?.(), plays=window.__plays.filter(p=>want&&p.src.includes('/'+want+'/')).concat(wa&&want&&wa.src.includes('/'+want+'/')?[{src:wa.src.slice(-60),state:'playing',via:'webaudio'}]:[]);
+      // By the show's name, not the address: from a place's pack the address is a blob (2026-12-17: every level failed here while its music played).
+      await until(()=>window.__yoga2Sound?.()?.name==='${level.show}',${music.has(level.show) ? 15000 : 1000}); const wa=window.__yoga2Sound?.(), t1=wa?.time; await sleep(400); const plays=wa?{name:wa.name,via:wa.via,state:wa.state,moves:wa.time>t1}:null;
       return {ok,said:r.text,seen,secs:Math.round((performance.now()-t0)/100)/10,top:top(),bar:bar(),panel:panel(),driven:L.drivesCoach(),plays};`);
     check(`${tag}: walk in, the show starts (${byNext ? '下一關 from the last level' : 'from the map'})`, go.ok, `${go.secs} s, ${go.seen.join(' > ')}`);
     if (!go.ok) { await shot(`${level.id}-stuck`); break; }
     if (i > 0) check(`${tag}: came through the map`, go.seen.some(p => p.startsWith('map')), go.seen);
-    check(`${tag}: top 回地圖, no course bar, 跳過 in the panel`, go.top === '回地圖' && !go.bar && go.panel.includes('跳過'), { top: go.top, bar: go.bar, panel: go.panel });
+    check(`${tag}: top 回地圖, no course bar, 跳過 in the panel`, go.top === '回地圖' && !go.bar && (go.panel.includes('跳過') || (asks.has(level.show) && go.panel.includes('快一點'))) /* while she acts a choice it is 快一點 */, { top: go.top, bar: go.bar, panel: go.panel });
     check(`${tag}: the show drives the coach`, go.driven);
-    if (level.show) check(`${tag}: its sound plays`, go.plays.some(p => p.state === 'playing'), go.plays);
+    // A show may have no music (破屋翻修, its author's choice: the story is told and spoken): then no other show's goes on.
+    if (level.show && music.has(level.show)) check(`${tag}: its sound plays`, go.plays?.name === level.show && go.plays.state === 'playing' && go.plays.moves, go.plays);
+    else if (level.show) check(`${tag}: no music of its own, and none left from the level before`, !go.plays?.moves, go.plays);
     await shot(`${level.id}-show`);
     // The whole show, then her yoga lesson to its end.
     // The show's end is its own step, so the event chart times the show alone (issue 376: the lesson after
     // it was counted in, 2–8 times the show's length).
+    // A show that asks (破屋翻修) waits for the person: choose, one answer after another, to an ending, then on to the lesson.
+    if (asks.has(level.show)) {
+      const played = await page(`${H} const t0=performance.now(), asked=[], act=n=>document.querySelector('#level-panel [data-level-action="'+n+'"]');
+        const ok=await until(()=>{ if(act('replay')) return true; const open=[...document.querySelectorAll('#show-choices:not([hidden]) .choice:not(:disabled):not([data-lesson])')];
+          if(open.length){ const ask=document.querySelector('.choice-ask')?.firstChild?.textContent; if(asked.at(-1)!==ask){ asked.push(ask); open[asked.length%open.length].click(); } } else if(asked.length>1) act('hurry')?.click(); return false; },300000);
+        const ending=document.querySelector('.choice-ask')?.textContent; await sleep(500); return {ok,asked:asked.length,ending,secs:Math.round((performance.now()-t0)/1000)};`, 320000);
+      check(`${tag}: its questions are answered one after another, to an ending`, played.ok && played.asked > 2, played); await shot(`${level.id}-ending`);
+      await page(`document.querySelector('#level-panel [data-level-action="show-done"]')?.click(); return 1;`);
+    }
     const showEnd = await page(`${H} const t0=performance.now(), length=L.state.showSeconds; const showOk=await until(()=>L.state.phase!=='show',150000); return {showOk,length,showSecs:Math.round((performance.now()-t0)/1000)};`, 160000);
     check(`${tag}: the show plays to its end (show ${showEnd.length ?? '?'} s)`, showEnd.showOk, `${showEnd.showSecs} s`);
     const yoga = await page(`${H}
