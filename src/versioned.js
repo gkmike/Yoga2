@@ -3,7 +3,7 @@
 // coach GLB, the show manifests, the packs and the show music did not, and the browser kept them up to 10 min
 // (GitHub Pages: max-age=600), so a new page could run with an old coach or an old venue. Other sites' files
 // (the AI model, MediaPipe) are left as they are.
-import { APP_VERSION } from './release.js?v=0.17.99';
+import { APP_VERSION } from './release.js?v=0.18.7';
 export function versioned(url, version = APP_VERSION, here = globalThis.location?.href) {
   const text = String(url);
   if (/^(blob|data):/i.test(text)) return text;
@@ -23,6 +23,7 @@ export function staleFiles({ entries = globalThis.performance?.getEntriesByType?
     let u; try { u = new URL(e.name); } catch { continue; }
     if (u.origin !== own || /favicon|report-url|version\.json/.test(u.pathname)) continue;
     const v = u.searchParams.get('v') || u.searchParams.get('version');
+    if (/^h-[0-9a-f]+$/.test(v || '')) continue; // stamped with its own content (the coach, issue 761)
     if (v !== version) out.push({ path: u.pathname, v: v || null, cached: e.transferSize === 0 && e.decodedBodySize > 0 });
   }
   return out.slice(0, 40);

@@ -19,6 +19,9 @@ test('the iPhone app carries the App Store privacy manifest and the encryption a
   assert.equal(project.match(/INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;/g)?.length, 2);
   const manifest = readFileSync(new URL('../ios/Yoga2/PrivacyInfo.xcprivacy', import.meta.url), 'utf8');
   assert.match(manifest, /<key>NSPrivacyTracking<\/key>\s*<false\/>/);
+  // A system call that needs a reason and has none: App Store Connect refuses the file.
+  for (const [api, reason] of [['UserDefaults', 'CA92.1'], ['DiskSpace', 'E174.1'], ['FileTimestamp', 'C617.1'], ['SystemBootTime', '35F9.1']]) assert.match(manifest, new RegExp(`NSPrivacyAccessedAPICategory${api}</string>[^]*?${reason}`));
+  assert.match(readFileSync(new URL('../ios/ExportOptions.plist', import.meta.url), 'utf8'), /app-store-connect/);
 });
 
 test('the store privacy policy page says what leaves the phone and how to reach us', () => {
@@ -44,4 +47,11 @@ test('the app full test plays every sound quietly, none muted (some shows had no
   assert.match(s, /AudioDestinationNode/);
   assert.match(s, /u\.volume=V;/);
   assert.doesNotMatch(s, /this\.muted=true/);
+});
+
+test('issue 842: a later Android version has a larger version code', async () => {
+  const { readFileSync } = await import('node:fs'), formula = readFileSync('android/app/build.gradle', 'utf8').match(/versionCode (parts\[0\].*)/)[1];
+  const code = v => new Function('parts', `return ${formula}`)(v.split('.').map(Number)), order = ['0.17.89', '0.17.116', '0.17.117', '0.18.0', '0.18.7', '0.18.999', '0.19.0', '1.0.0', '1.0.1'].map(code);
+  assert.deepEqual(order, [...order].sort((a, b) => a - b)); assert.equal(new Set(order).size, order.length);
+  assert.ok(code('0.18.7') > 1817, 'larger than any sent out with the old count'); assert.ok(code('2099.0.0') <= 2100000000, 'Google Play\'s limit');
 });
