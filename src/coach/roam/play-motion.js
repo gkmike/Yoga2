@@ -5,7 +5,7 @@
 // Map: x to the east, z to the south (towards the first camera), metres; the mat is at 0,0.
 // heading 0 = facing south (the camera); the coach's left is then the east (+x).
 // Turning left raises the heading; forward = (sin heading, cos heading).
-import { LIMITS } from '../talk/coach-tools.js?v=0.17.99';
+import { LIMITS } from '../talk/coach-tools.js?v=0.18.7';
 
 export const SPEED = Object.freeze({ walk: .9, turn: Math.PI, stride: .6, jump: .7, town: 2.8 });
 const COMPASS = Object.freeze({ south: 0, east: Math.PI / 2, north: Math.PI, west: -Math.PI / 2 });
@@ -13,6 +13,13 @@ const TAU = Math.PI * 2;
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 const clampMap = v => Math.max(-LIMITS.mapHalfM, Math.min(LIMITS.mapHalfM, v));
 const REST = Object.freeze({ armAngle: .12, lean: 0, depth: 0 });
+
+/** She crouches: how far down (0…1), on top of what she is doing. Hands together before her knees (issue 795). */
+export function crouched(motion, k) {
+  if (!(k > 0)) return motion;
+  const mix = (a, b) => a + (b - a) * k, arm = side => { const s = motion[side] || { arm: motion.armAngle, forearm: motion.armAngle }; return { arm: mix(s.arm, .12), forearm: mix(s.forearm, -.1), depth: mix(s.depth ?? motion.depth ?? 0, .55), forearmDepth: mix(s.forearmDepth ?? s.depth ?? motion.depth ?? 0, .9) }; };
+  return { ...motion, knee: mix(motion.knee || 0, 1.75), fold: mix(motion.fold || 0, .35), legSpread: mix(motion.legSpread || 0, .25), left: arm('left'), right: arm('right') };
+}
 
 export function createPlayCoach() {
   const me = { x: 0, z: 0, heading: 0, y: 0, queue: [], current: null, gait: 0, clock: 0 };

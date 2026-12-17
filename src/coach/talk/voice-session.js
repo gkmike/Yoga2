@@ -4,15 +4,15 @@
 // own state; the conversation holds the three and is the only one that knows them all: each gets, by name, only
 // the conversation's steps it needs (its ports), and says what happened through them (issue 657: they used to be
 // installed on this class and read and wrote one another's fields).
-import { Speaker } from '../../devices/sound-out/speaker.js?v=0.17.99';
-import { Listener, Echo, recognitionMessage, isNoise } from '../../devices/mic/index.js?v=0.17.99';
+import { Speaker } from '../../devices/sound-out/speaker.js?v=0.18.7';
+import { Listener, Echo, recognitionMessage, isNoise } from '../../devices/mic/index.js?v=0.18.7';
 
 export { recognitionMessage, isNoise };
 
 export class VoiceSession {
-  constructor({ Recognition, Utterance, synthesis, onText = () => '', onState = () => {}, onReply = () => {}, onSpeaking = () => {}, onSpeechError = () => {}, onInputStart = () => {}, onReplyEnd = () => {}, onInputCancel = () => {}, onAudioState = () => {}, onSpeechEnd = () => {}, onMicrophoneEvent = () => {}, onInterrupt = () => {}, holdWhileThinking = () => false, mouthOpen = () => true, setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = (id) => clearTimeout(id), audioEnabled = () => true, getActivation = () => globalThis.navigator?.userActivation, refreshRecognitionAfterSpeech = false, onFailure = () => {} }) {
+  constructor({ Recognition, Utterance, synthesis, onText = () => '', onState = () => {}, onReply = () => {}, onSpeaking = () => {}, onSpeechError = () => {}, onInputStart = () => {}, onReplyEnd = () => {}, onInputCancel = () => {}, onAudioState = () => {}, onSpeechEnd = () => {}, onMicrophoneEvent = () => {}, onInterrupt = () => {}, holdWhileThinking = () => false, mouthOpen = () => true, setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = (id) => clearTimeout(id), audioEnabled = () => true, getActivation = () => globalThis.navigator?.userActivation, refreshRecognitionAfterSpeech = false, onFailure = () => {}, soundSettles = () => 0 }) {
     this.onFailure=onFailure;
-    Object.assign(this,{ Recognition, Utterance, synthesis, onText, onState, onReply, onSpeaking, onSpeechError, onInputStart, onReplyEnd, onInputCancel, onAudioState, onSpeechEnd, onMicrophoneEvent, onInterrupt, holdWhileThinking, mouthOpen, setTimer, clearTimer, audioEnabled, getActivation, refreshRecognitionAfterSpeech });
+    Object.assign(this,{ Recognition, Utterance, synthesis, onText, onState, onReply, onSpeaking, onSpeechError, onInputStart, onReplyEnd, onInputCancel, onAudioState, onSpeechEnd, onMicrophoneEvent, onInterrupt, holdWhileThinking, mouthOpen, setTimer, clearTimer, audioEnabled, getActivation, refreshRecognitionAfterSpeech, soundSettles });
     this.epoch = 0; this.timers = new Set();
     const session = this, call = name => (...a) => session[name](...a);
     this.echo = new Echo({ timer: call('timer'), cancelTimer: call('cancelTimer') });
@@ -22,7 +22,7 @@ export class VoiceSession {
     this.speaker = new Speaker(Object.defineProperties({ ...shared, finishInput: call('finishInput'), listen: call('listen'), scheduleListen: call('scheduleListen'),
       refreshListeningAfterOutput: call('refreshListeningAfterOutput'), nextTurn: () => ++session.turn,
       onReply: call('onReply'), onSpeaking: call('onSpeaking'), onAudioState: call('onAudioState'), onSpeechError: call('onSpeechError'), onSpeechEnd: call('onSpeechEnd'),
-      audioEnabled: call('audioEnabled'), getActivation: call('getActivation') }, Object.getOwnPropertyDescriptors({
+      audioEnabled: call('audioEnabled'), getActivation: call('getActivation'), soundSettles: call('soundSettles') }, Object.getOwnPropertyDescriptors({
       get epoch() { return session.epoch; }, get inputActive() { return session.inputActive; }, get wanted() { return session.listener.wanted; },
       get recognition() { return session.listener.recognition; }, get synthesis() { return session.synthesis; }, get Utterance() { return session.Utterance; } })));
     // What hearing one needs from it.
@@ -91,7 +91,7 @@ export class VoiceSession {
 // listener's state and steps read through it, each forwarded to its one owner.
 const forward = (owner, names) => { for (const name of names) Object.defineProperty(VoiceSession.prototype, name, { configurable: true,
   get() { const v = this[owner][name]; return typeof v === 'function' ? v.bind(this[owner]) : v; }, set(value) { this[owner][name] = value; } }); };
-forward('speaker', ['utterance', 'speechKind', 'failedSpeech', 'speechTimer', 'speaking', 'audioEvents', 'audioBlocked', 'audioNeedsGesture', 'audioPrimed', 'systemVoice', 'lastAudioError', 'lastAudioSnapshot',
+forward('speaker', ['utterance', 'speechKind', 'failedSpeech', 'speechTimer', 'speaking', 'audioEvents', 'audioBlocked', 'audioNeedsGesture', 'waitsForTap', 'retrying', 'audioPrimed', 'systemVoice', 'lastAudioError', 'lastAudioSnapshot',
   'primeAudio', 'audioSnapshot', 'retryDropped', 'retryAudio', 'audioFailure', 'dropSpeech', 'cancelSpeech', 'speak']);
 forward('listener', ['wanted', 'recognition', 'listenTimer', 'emptyTurns', 'emptyOnsets', 'onsetOnly', 'inputHistory', 'inputLastEvents', 'inputPhase', 'inputObserved', 'inputCounts', 'inputCapabilities',
   'lastNativeInputAt', 'lastRecognitionError', 'microphoneDiagnostics', 'inputEvent', 'detachRecognition', 'enable', 'disableListening', 'failListening', 'refreshListeningAfterOutput', 'scheduleListen', 'listen']);

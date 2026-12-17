@@ -2,12 +2,13 @@
 // its music goes to the sound-out device, its subtitle to the display's bottom bar. It knows nothing about levels:
 // the flow (play-levels.js) tells it which show and venue, and asks whether it is over.
 import * as THREE from 'three';
-import { createShowRig } from './show-rig.js?v=0.17.99';
-import { showDistance, zoomShot, SHOW_MAX_SPAN, EYES_OVER_HEAD, createPersonAdjust } from '../../devices/stage-camera/index.js?v=0.17.99';
-import { cameraZoom } from '../../devices/stage-camera/camera-settings.js?v=0.17.99';
-import { setupShowGestures, onDocument } from '../../devices/touch/index.js?v=0.17.99';
-import { versioned } from '../../versioned.js?v=0.17.99';
-import { createSlots } from '../../devices/bars/index.js?v=0.17.99';
+import { createShowRig } from './show-rig.js?v=0.18.7';
+import { showDistance, zoomShot, SHOW_MAX_SPAN, EYES_OVER_HEAD, createPersonAdjust } from '../../devices/stage-camera/index.js?v=0.18.7';
+import { cameraZoom } from '../../devices/stage-camera/camera-settings.js?v=0.18.7';
+import { setupShowGestures, onDocument } from '../../devices/touch/index.js?v=0.18.7';
+import { versioned } from '../../versioned.js?v=0.18.7';
+import { fromPack } from '../../show-kit/packed.js?v=0.18.7';
+import { createSlots } from '../../devices/bars/index.js?v=0.18.7';
 
 // A show with sound waits for a tap when there has been none since the page loaded (issue 337): the
 // phone plays no sound before one. Web Audio already running, or any tap before, and it starts at once.
@@ -33,6 +34,9 @@ const wrapAngle = a => Math.atan2(Math.sin(a), Math.cos(a));
  * show() and venue(): the show and venue of the level on screen (the flow loads them). changed(): something the
  * panel shows changed (it waits for a tap, the tap came).
  */
+// The music came with the level's pack (devices/net): never asked for a second time at the start of the show.
+const soundFile = (base, id) => { const url = `${base}${id}/audio.mp3`, held = fromPack(url); return held === url ? versioned(url) : held; };
+
 export function createShowPlayer({ document, scene, camera, controls, practiceView = null /* () => the lesson's front view (devices/stage-camera/practice-view.js) */, stageCamera: stage, picture = null, slots = createSlots(document), sound = null, voice = { pause: () => false, resume() {} }, getCoach = () => null, show, venue, onRuntime = () => {}, sayInTurn = () => {}, changed = () => {} }) {
   // The camera as the show's (devices/stage-camera): its shots go in only while the camera follows the show.
   const stageCamera = stage.as ? stage.as('show') : stage;
@@ -45,9 +49,10 @@ export function createShowPlayer({ document, scene, camera, controls, practiceVi
   const person = stageCamera.person || createPersonAdjust();
   const now = () => performance.now();
   const seconds = () => (playing ? playing.held ?? (now() - playing.started) / 1000 : null);
-  // An interactive show (the renovation game) has no clock end: it stays until the flow
-  // moves on (choices done, skip, or back to the map), so its until is Infinity.
-  const untilFor = started => show()?.interactive ? Infinity : started + show().seconds * 1000;
+
+  // When a show started at that moment is over. One that asks (show-kit/play.js) has no end on the clock: it stays until
+  // the flow goes on (the same as in gkmike's pull request 742).
+  const endOf = started => (show().interactive ? Infinity : started + show().seconds * 1000);
 
   // Where she stands at the end of the show (hips over the ground) and which way she faces.
   function standing(rig) {
@@ -83,7 +88,7 @@ export function createShowPlayer({ document, scene, camera, controls, practiceVi
   function begin() {
     if (!playing?.waitTap) return false;
     const start = playing.waitTap; playing.waitTap = null; stopListening();
-    playing.held = null; playing.started = now(); playing.said = 0; until = untilFor(playing.started);
+    playing.held = null; playing.started = now(); playing.said = 0; until = endOf(playing.started);
     playing.audio = start();
     onRuntime('show', { phase: 'tapped', code: show().id }); changed();
     return true;
@@ -124,6 +129,8 @@ export function createShowPlayer({ document, scene, camera, controls, practiceVi
     // Whether the show on screen waits for 點一下開始表演 (issue 337).
     get waitsForTap() { return Boolean(playing?.waitTap); },
     // A show, the camera gliding to the mat: those move the camera, not the person or the map.
+    // A show that asks: its act(), finish(), know() and acting (show-kit/play.js). null in any other show.
+    get stage() { return playing?.player.act ? playing.player : null; },
     get busy() { return Boolean(playing || settle); },
     get until() { return until; },
     set until(ms) { until = ms; },
@@ -148,7 +155,7 @@ export function createShowPlayer({ document, scene, camera, controls, practiceVi
       // starts with its music from 0. It used to start the music when it was decoded, at the show's time by then, and
       // the first 0.1–1.2 s of every show's music were never heard (the sound check on the phone, 2026-12-14).
       const base = document.documentElement.dataset.showsUrl || './shows/';
-      const musicSrc = theShow.assets?.audio ? versioned(`${base}${theShow.id}/audio.mp3`) : null;
+      const musicSrc = theShow.assets?.audio ? soundFile(base, theShow.id) : null;
       const musicReady = musicSrc && sound?.prepare ? sound.prepare(musicSrc) : null;
       try { player = await theShow.build({ THREE, rig, venue: hall }); }
       catch (error) { rig.end(); onRuntime('level-error', { code: `show: ${String(error?.message || error).slice(0, 100)}` }); return false; }
@@ -157,24 +164,25 @@ export function createShowPlayer({ document, scene, camera, controls, practiceVi
       // The show's soundtrack (public/shows/<id>/audio.mp3: MP3 plays in every browser; the open-source Chromium
       // on the Android test phone has no AAC, so the .m4a played nothing there, 2026-12-13 「沒聲音不對，立刻改」).
       let audio = null;
-      const src = theShow.assets?.audio && typeof Audio === 'function' ? versioned(`${base}${theShow.id}/audio.mp3`) : null;
-      const startAudio = () => { if (!src) return null; return sound ? sound.play(src, { at: () => (playing ? (now() - playing.started) / 1000 : 0) }) : null; }; // no sound-out device (a test): a silent show
+      const src = typeof Audio === 'function' ? musicSrc : null;
+      const startAudio = () => { if (!src) return null; return sound ? sound.play(src, { at: () => (playing ? (now() - playing.started) / 1000 : 0), loop: Boolean(theShow.interactive), name: theShow.id }) : null; }; // no sound-out device (a test): a silent show
       // No tap yet since the page loaded (the person, issue 337: 「表演時點螢幕前沒有聲音」): the phone would
       // play the show silent. It waits at its first frame for 點一下開始表演; the tap starts it with sound.
-      const waitTap = showNeedsTap({ audio: Boolean(src && sound), tapped: sound?.tapped, context: sound?.context, ran: sound?.ran });
+      // A show that asks begins at once: its first choice is the tap that lets the music play.
+      const waitTap = !theShow.interactive && showNeedsTap({ audio: Boolean(src && sound), tapped: sound?.tapped, context: sound?.context, ran: sound?.ran });
       if (!waitTap) audio = startAudio();
       const listening = voice.pause();
       playing = { rig, player, audio, listening, said: 0, started: now(), camera: { position: camera.position.clone(), fov: camera.fov, near: camera.near, target: controls?.target.clone() } };
       if (controls) {
         // Who has the camera is decided in one place (app.js: the person, unless a show runs or everything is paused).
         // The show's camera is its own: the orbit's limits (angle, distance) would push it off her.
-        playing.limits = { minPolarAngle: controls.minPolarAngle, maxPolarAngle: controls.maxPolarAngle, minDistance: controls.minDistance, maxDistance: controls.maxDistance };
+        playing.limits = { minPolarAngle: controls.minPolarAngle, maxPolarAngle: stageCamera.limits.maxPolarAngle, minDistance: controls.minDistance, maxDistance: controls.maxDistance };
         Object.assign(stageCamera.limits, { minPolarAngle: 0, maxPolarAngle: Math.PI, minDistance: 0, maxDistance: Infinity });
       }
       // The person's turn and zoom on top of the show's shots (issue 332), from zero for each show.
       showGestures ||= picture?.canvas ? setupShowGestures(picture.canvas, { person, enabled: () => Boolean(playing) && stageCamera.mine !== false, onChange: a => { if (playing) playing.adjustSet = (playing.adjustSet || 0) + 1; adjustLogged ||= setTimeout(() => { adjustLogged = null; if (playing) onRuntime('camera-set', { place: 'show', code: show()?.id, ...showGestures.adjust }); }, 600); } }) : null;
       person.reset(); // a new scene
-      until = theShow.interactive ? Infinity : now() + theShow.seconds * 1000;
+      until = endOf(now());
       if (waitTap) { playing.held = 0; playing.waitTap = startAudio; until = Infinity; listenForTap(); onRuntime('show', { phase: 'wait-tap', code: theShow.id }); changed(); }
       onRuntime('show', { phase: 'start', code: theShow.id });
       return true;
@@ -263,13 +271,13 @@ export function createShowPlayer({ document, scene, camera, controls, practiceVi
     resume() {
       if (!playing || playing.pausedAt == null) return false;
       const t = playing.pausedAt; playing.pausedAt = null; playing.held = null;
-      playing.started = now() - t * 1000; until = untilFor(playing.started);
+      playing.started = now() - t * 1000; until = endOf(playing.started);
       if (playing.audio) { try { playing.audio.currentTime = t; } catch {} try { playing.audio.play()?.catch?.(() => {}); } catch {} }
       onRuntime('show', { phase: 'resume', code: show().id });
       return true;
     },
     // Tests and checks: hold the show at s seconds (null lets it run on).
-    hold(s) { if (!playing) return false; playing.held = s; if (playing.audio) { if (s == null) playing.audio.play().catch(() => {}); else { playing.audio.pause(); playing.audio.currentTime = s; } } if (s == null) { playing.started = now(); until = untilFor(playing.started); } else until = Infinity; return true; },
+    hold(s) { if (!playing) return false; playing.held = s; if (playing.audio) { if (s == null) playing.audio.play().catch(() => {}); else { playing.audio.pause(); playing.audio.currentTime = s; } } if (s == null) { playing.started = now(); until = endOf(playing.started); } else until = Infinity; return true; },
     // Checks: where the coach's head and feet are on the screen now (-1…1 is inside), during a show.
     probe() {
       if (!playing) return null;

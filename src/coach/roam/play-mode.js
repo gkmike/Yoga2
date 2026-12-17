@@ -3,14 +3,16 @@
 // The course pauses; the practice AI is unchanged. The same tools are on the page as
 // window.__yoga2Tools (list / call), in the MCP tool shape, for any AI that drives the page.
 import * as THREE from 'three';
-import { COACH_TOOLS, LEVEL_TOOLS, checkTool, describeTool } from '../talk/coach-tools.js?v=0.17.99';
-import { createPlayCoach } from './play-motion.js?v=0.17.99';
-import { CHEERS } from '../../devices/sound-out/index.js?v=0.17.99';
-import { createPlayWorld } from './play-world.js?v=0.17.99';
-import { createCar } from './play-car.js?v=0.17.99';
-import { STREET, EYE_Y, CLOSE_TURNS, nearness, PLAY_FOV, closeShot, zoomShot, shotForSteps, onShot, createStageCamera } from '../../devices/stage-camera/index.js?v=0.17.99';
-import { cameraZoom } from '../../devices/stage-camera/camera-settings.js?v=0.17.99';
-import { el } from '../../devices/display/dom.js?v=0.17.99';
+import { COACH_TOOLS, LEVEL_TOOLS, checkTool, describeTool } from '../talk/coach-tools.js?v=0.18.7';
+import { createPlayCoach } from './play-motion.js?v=0.18.7';
+import { CHEERS } from '../../devices/sound-out/index.js?v=0.18.7';
+import { createPlayWorld } from './play-world.js?v=0.18.7';
+import { createCar } from './play-car.js?v=0.18.7';
+import { createTownKittens, besideKitten } from './play-kittens.js?v=0.18.7';
+import { routeTo } from './level-layout.js?v=0.18.7';
+import { STREET, EYE_Y, CLOSE_TURNS, nearness, PLAY_FOV, closeShot, rowShot, zoomShot, shotForSteps, onShot, createStageCamera } from '../../devices/stage-camera/index.js?v=0.18.7';
+import { cameraZoom } from '../../devices/stage-camera/camera-settings.js?v=0.18.7';
+import { el } from '../../devices/display/dom.js?v=0.18.7';
 
 const SKY = 0xcfe3ee;
 export const PLAY_TOOL = Object.freeze({ name: 'set_play_mode', description: '打開或關閉娛樂模式；只有打開時教練才會離開瑜伽墊走動。', inputSchema: { type: 'object', properties: { on: { type: 'boolean' } }, required: ['on'] } });
@@ -62,6 +64,7 @@ export function setupPlayMode({ document, scene, coachStage, camera, controls, s
   const world = createPlayWorld({ lowPower }); scene.add(world);
   // The car on the near street (play-car.js): it moves with the frames while the town is shown and gives way to her.
   const car = createCar({ lowPower, url: carUrl, onRuntime }); world.add(car.object);
+  const cats = createTownKittens({ lowPower }); world.add(cats.group);
   const mat = coachStage.getObjectByName('Yoga2PracticeMat');
   const keyBase = lights?.key ? lights.key.position.clone() : null;
   if (lights?.key) scene.add(lights.key.target);
@@ -127,7 +130,7 @@ export function setupPlayMode({ document, scene, coachStage, camera, controls, s
     }
     return closeShot(h, camera.fov, cameraZoom());
   }
-  // kind: 'street' | 'close' | 'keep'; now: jump there (a new place) instead of gliding.
+  // kind: 'street' | 'close' | 'row' | 'keep'; now: jump there (a new place) instead of gliding.
   // The camera is the program's shot plus the person's adjustment (issue 305, the person: 「把程式的調整
   // 加上人的調整，手指上滑是調多少，zoom in 多少，人的調整換場景時就歸零」): how many degrees their swipes
   // turned it (left/right, up/down) and how many times their pinch zoomed. A new shot keeps it; a new
@@ -146,7 +149,7 @@ export function setupPlayMode({ document, scene, coachStage, camera, controls, s
     if (now) { person.reset(); from0 = null; settling = null; } else takeAdjust();
     manual = !now && finger; lead = null; if (manual) from0 = seen(); else settling = null;
     if (kind === 'keep' || !kind) return true;
-    base = kind === 'street' ? zoomShot(STREET.pos, STREET.target, Math.max(1, cameraZoom())) /* only farther, never closer (0.5x put it on a roof) */ : clearClose();
+    base = kind === 'street' ? zoomShot(STREET.pos, STREET.target, Math.max(1, cameraZoom())) /* only farther, never closer (0.5x put it on a roof) */ : kind === 'row' ? rowShot(camera.fov, camera.aspect) : clearClose();
     base.kind = kind; want = withAdjust(base);
     mark('camera-shot', { kind, now, adjust: adjustSaid(), ...(now ? relative() : {}) });
     glide = now || manual ? null : { from: offsets(), start: performance.now() };
@@ -251,6 +254,7 @@ export function setupPlayMode({ document, scene, coachStage, camera, controls, s
   function setMode(on) {
     on = Boolean(on);
     if (!on && leave) { const text = leave(); if (text != null) return text; }
+    stageCamera.takeBack(); // a kitten was looked at: first the camera is where this place had it
     if (on === active) return on ? '已經在外面的小鎮了，可以叫我走路、轉身、跳或跳舞。' : '';
     active = on;
     held = null; coach.reset(); cheerFollows(null);
@@ -305,7 +309,7 @@ export function setupPlayMode({ document, scene, coachStage, camera, controls, s
   // Each frame while active: move the stage, keep the camera and the shadow with the coach.
   function update(dt) {
     if (!active) return null;
-    if (worldShown) car.update(Math.min(dt, 1), { x: coach.state.x, z: coach.state.z });
+    if (worldShown) { car.update(Math.min(dt, 1), { x: coach.state.x, z: coach.state.z }); cats.update(clock()); }
     if (held && clock() > held.deadline) release(speaking ? 'speech-too-long' : 'no-speech');
     // A cheer dance keeps time with its music (the audio clock), not with the frames: slow frames
     // (a busy phone, a hidden page) made her fall seconds behind the music.
@@ -340,6 +344,12 @@ export function setupPlayMode({ document, scene, coachStage, camera, controls, s
     get state() { return { active, waiting: Boolean(held), ...coach.state, cheer: cheer.playing, cameraDistance: camera.position.distanceTo(controls.target), camera: relative(), adjust: adjustSaid(), shot: manual ? 'person' : want?.kind || null }; },
     // Checks: where the camera is and what it looks at (not in state: state is read every frame).
     get car() { return car.state; },
+    // The taxi and what can stand before it (car-cameras.js), while the open town is shown.
+    get taxi() { return active && worldShown ? { car: car.object, state: car.state, blockers: [world] } : null; },
+    // The town's kittens and what can stand before them (kitten-look.js), while the open town is shown.
+    get kittens() { return active && worldShown ? { key: 'town', cats, blockers: [world], busy: coach.state.doing === 'walk',
+      // How far she is from one, whether she stands still, walking up to it and turning to it.
+      far: s => Math.hypot(s.x - coach.state.x, s.z - coach.state.z), still: !coach.state.busy, walk: s => go(routeTo(coach.state, besideKitten(s, coach.state))), face: s => coach.turnTo(Math.atan2(s.x - coach.state.x, s.z - coach.state.z)) } : null; },
     cameraView: () => ({ camera: camera.position.toArray().map(v => +v.toFixed(2)), target: controls.target.toArray().map(v => +v.toFixed(2)) }),
   };
   // The open map shown or hidden while playing; shown again, its sky comes back too.
@@ -353,6 +363,6 @@ export function setupPlayMode({ document, scene, coachStage, camera, controls, s
     // (a door opening); the bird's-eye view (「俯瞰街景」) is the map's; directing: the program has it.
     // 相機遠近 changed (issue 222): the program's shot again at the new distance; a view the person
     // set by hand stays theirs.
-    rezoom: () => { if (active && !manual && (want?.kind === 'street' || want?.kind === 'close')) aim(want.kind); },
+    rezoom: () => { if (active && !manual && (want?.kind === 'street' || want?.kind === 'close' || want?.kind === 'row')) aim(want.kind); },
     aim, setHold: fn => { hold = fn; }, setOverview: fn => { overviewHook = fn; }, directing: () => Boolean(active && !manual && want), api, get state() { return api.state; } };
 }

@@ -1,14 +1,15 @@
-import { contextPreference, contextLabel, DEFAULT_CONTEXT_WINDOW } from '../../devices/ai/context-settings.js?v=0.17.99';
-import { APP_VERSION } from '../../release.js?v=0.17.99';
-import { HintSpeechRouter, hintSpeechPreferences } from './hint-speech.js?v=0.17.99';
-import { LocalCoachAI, clearWebFailures } from './local-ai.js?v=0.17.99';
-import { CourseNarrator } from '../lesson/guidance.js?v=0.17.99';
-import { VoiceSession } from './voice-session.js?v=0.17.99';
-import { respondToUtterance, classifyUtterance } from './voice-intents.js?v=0.17.99';
-import { classifyControl, runControl, isYes, reportPending, phraseOfCommand } from './voice-controls.js?v=0.17.99';
-import { parseMovement, parseLevelPhrase, describeTool, LEVEL_TOOLS } from './coach-tools.js?v=0.17.99';
-import { createMouthMotion, mouthAmount } from '../watch/mouth.js?v=0.17.99';
-import { el, all } from '../../devices/display/dom.js?v=0.17.99';
+import { contextPreference, contextLabel, DEFAULT_CONTEXT_WINDOW } from '../../devices/ai/context-settings.js?v=0.18.7';
+import { APP_VERSION } from '../../release.js?v=0.18.7';
+import { HintSpeechRouter, hintSpeechPreferences } from './hint-speech.js?v=0.18.7';
+import { LocalCoachAI, clearWebFailures } from './local-ai.js?v=0.18.7';
+import { CourseNarrator } from '../lesson/guidance.js?v=0.18.7';
+import { VoiceSession } from './voice-session.js?v=0.18.7';
+import { createLines } from './lines.js?v=0.18.7';
+import { respondToUtterance, classifyUtterance } from './voice-intents.js?v=0.18.7';
+import { classifyControl, runControl, isYes, reportPending, phraseOfCommand } from './voice-controls.js?v=0.18.7';
+import { parseMovement, parseLevelPhrase, describeTool, LEVEL_TOOLS } from './coach-tools.js?v=0.18.7';
+import { createMouthMotion, mouthAmount } from '../watch/mouth.js?v=0.18.7';
+import { el, all } from '../../devices/display/dom.js?v=0.18.7';
 
 // The Mac app sets window.__yoga2AIControl; a browser can use ?voice=ai.
 export function aiControlMode(source=globalThis){
@@ -49,6 +50,10 @@ export function setupVoicePanel({ aiMayLoad=()=>true /* is there room for the br
     $('local-ai-file-pick').hidden=Boolean(ai.native)||!['off','error'].includes(phase);
     $('local-ai-retry').textContent=needsOK?`允許下載 AI 模型（${window.__yoga2App?'約 2 GB':'約 0.5 GB'}）`:'重試 AI 教練';$('local-ai-retry').dataset.allow=needsOK?'1':'';
     $('local-ai-details').hidden=phase!=='error';
+    // Where the AI cannot run at all (an iPhone's web page, issue 775): only the reason, no button that does nothing.
+    const never=phase==='error'&&ai.diagnostics?.failure?.code==='IOS_USE_APP';
+    if(never)$('local-ai-retry').hidden=$('local-ai-file-pick').hidden=$('local-ai-details').hidden=true;
+    $('local-ai-options')?.classList?.toggle('ai-never',never);
     $('local-ai-redownload').hidden=phase!=='error'||!['model','repair'].includes(ai.diagnostics?.failure?.stage);
     if(phase==='error')$('local-ai-diagnostic').textContent=JSON.stringify(ai.diagnostics,null,2);
     if(phase==='ready')queueMicrotask(()=>welcome());
@@ -73,15 +78,8 @@ export function setupVoicePanel({ aiMayLoad=()=>true /* is there room for the br
   // before then (another sound) takes the debt over: it found the lesson paused and used to think it had not been
   // playing, so the lesson never came back (the full test's third run, 2026-12-14).
   let resumeTimer=null,stuckTimer=null,owed=false;
-  const lineQueue=[];let linePump=null,sayLater=null; // sayLater: sayAfter's wait for her to finish (cleared by hush, quiet, silence; issue 653)
-  function pumpLines(){
-    clearTimeout(linePump);linePump=null;
-    while(lineQueue.length&&performance.now()-lineQueue[0].at>6000)lineQueue.shift();
-    if(!lineQueue.length)return;
-    if(session.utterance||session.speechKind){linePump=setTimeout(pumpLines,150);return;}
-    const next=lineQueue.shift();$('voice-reply').textContent=next.text;session.speak(next.text,{kind:'reply'});
-    if(lineQueue.length)linePump=setTimeout(pumpLines,150);
-  }
+  // What she says on her own, one line after the other (lines.js).
+  const lines=createLines({speak:text=>{$('voice-reply').textContent=text;session.speak(text,{kind:'reply'});},busy:()=>session.speaking?'speaking':Boolean(session.utterance||session.speechKind||session.retrying),current:()=>session.utterance||null,stop:()=>session.cancelSpeech('reply'),hidden:()=>document.hidden});
   const clearResume=()=>{clearTimeout(resumeTimer);resumeTimer=null;};
   function resumeLesson(by){owed=false;clearTimeout(stuckTimer);stuckTimer=null;if(!conversation&&!document.hidden&&getState().ready&&!getState().playing)conversationDispatch({type:'play',by});}
   function beginConversation(){
@@ -109,7 +107,7 @@ export function setupVoicePanel({ aiMayLoad=()=>true /* is there room for the br
     // While the AI answers, only a fixed command (暫停, 慢一點, 下一個動作…) cuts in; other talk waits.
     mouthOpen,
     holdWhileThinking:text=>!classifyControl(text)&&['unknown','hello'].includes(classifyUtterance(text)),
-    Recognition,refreshRecognitionAfterSpeech:true,Utterance:speech.Utterance,synthesis:speech.synthesis,
+    Recognition,refreshRecognitionAfterSpeech:true,Utterance:speech.Utterance,synthesis:speech.synthesis,soundSettles:()=>speech.settles||0,
     // Android speaks through the app's own TextToSpeech (tts-shim.js), which needs no tap on the page:
     // waiting for one left the coach silent after the app was opened again.
     ...(window.__yoga2Tts?{getActivation:()=>({isActive:true,hasBeenActive:true})}:{}),
@@ -148,6 +146,7 @@ export function setupVoicePanel({ aiMayLoad=()=>true /* is there room for the br
     },
     onSpeaking:(value)=>{play?.speech?.(value);if(value&&session.speechKind==='correction')hintSpeech?.speechStarted();if(value&&session.speechKind==='welcome')welcomeDelivered=true;speaking=value;speechStart=performance.now()/1000;if(!value)mouth?.setAmount(0);},
   });
+  speech.spokenBy?.(()=>{if(session.utterance)session.cancelSpeech();}); // 「聲音：關」 in the middle of a sentence (issue 835)
   function handleText(text){
         // A yes to the AI's "你是要「…」嗎？" within 15 s runs that command.
         // AI control (the Mac app, or ?voice=ai): every sentence goes to the AI, no fixed rules.
@@ -261,7 +260,7 @@ export function setupVoicePanel({ aiMayLoad=()=>true /* is there room for the br
   });
   let guidanceSource='基本口令';
   const speechPreference=hintSpeechPreferences();
-  const speechAllowed=()=>guidanceToggle.checked&&!conversation&&!answering&&!document.hidden&&!audioBlocked&&session.speechKind!=='reply'&&session.speechKind!=='welcome'&&!welcomePreparing&&(!welcomeTextReady||welcomeCompleted||welcomeEngaged);
+  const speechAllowed=()=>guidanceToggle.checked&&!conversation&&!answering&&!document.hidden&&!session.waitsForTap&&session.speechKind!=='reply'&&session.speechKind!=='welcome'&&!welcomePreparing&&(!welcomeTextReady||welcomeCompleted||welcomeEngaged);
   hintSpeech=new HintSpeechRouter({getHint,ai,getState,getContext:currentContext,publish:publishHint,getPolicy:()=>({...speechPreference.value,cooldownMs:speechPreference.value.cooldownMs*(getBudget().cooldownScale||1)}),enabled:()=>guidanceToggle.checked&&getState().playing&&!document.hidden,canSpeak:()=>speechAllowed()&&session.speechKind!=='correction',canExplain:()=>getBudget().optionalLLM!==false&&speechAllowed()&&!session.inputActive,speak:text=>{session.speak(text,{kind:'correction'});return Boolean(session.utterance&&session.speechKind==='correction');},cancelSpeech:()=>{session.cancelSpeech('correction');if(session.failedSpeech?.kind==='correction')session.failedSpeech=null;}});
   hintSpeech.start();
   narrator=new CourseNarrator({speak:(text,options)=>{guidanceSource='基本口令';return session.speak(text,options);},cancel:()=>session.cancelSpeech('guidance'),canSpeak:()=>speechAllowed()&&session.speechKind!=='correction',enabled:guidanceToggle.checked});
@@ -332,11 +331,14 @@ export function setupVoicePanel({ aiMayLoad=()=>true /* is there room for the br
     say(text){if(!text||hushed)return;$('voice-reply').textContent=text;session.speak(text,{kind:'reply'});},
     /** A show's lines in turn: each waits for the one before to end (they cut each other: 看房's first four lines, each
      *  4.5–5.5 s long and 4.4–5.9 s apart, and 夜市格鬥's 「第一回合」 under 「開打！」; the sound check on the phone,
-     *  2026-12-14). A line that has waited 6 s is dropped, so they never fall far behind the show. */
-    sayInTurn(text){if(!text)return;lineQueue.push({text,at:performance.now()});pumpLines();},
+     *  2026-12-14). A line that has waited 6 s is dropped, so they never fall far behind the show;
+     *  keep: longer, for a story that is told (nothing runs on without it).
+     *  Returns the line, for whoever writes the same words on the screen (issue 778): state 'waiting' (not heard yet),
+     *  'speaking', or 'over' (said, dropped, or not to be heard at all: voice off). */
+    sayInTurn(text,how){return lines.say(text,how);},
     /** Says it once the line she is saying now has ended (at most 12 s): the end of a lesson used to cut 「完成了，放鬆肩膀，
      *  休息一下」 with 「這一節做完了…」 said in the same moment (the sound check on the phone, 2026-12-14). */
-    sayAfter(text){if(!text)return;clearTimeout(sayLater);const end=performance.now()+12000;const go=()=>{sayLater=null;if((session.utterance||session.speechKind)&&performance.now()<end){sayLater=setTimeout(go,200);return;}this.say(text);};go();},
+    sayAfter(text){lines.say(text,{keep:12000});},
     refreshHints(){hintSpeech.tick();},
     setResponseDeadline:ms=>ai.setResponseDeadline?.(ms),
     // Any tap: a line that could not play (iPhone drops speech outside a tap) plays now, inside the tap.
@@ -356,13 +358,13 @@ export function setupVoicePanel({ aiMayLoad=()=>true /* is there room for the br
       hintSpeech.tick();narrator.update(getState(),action);
     },
     // Everything is paused (pause.js): she stops talking at once and says nothing new until it ends. Listening stays.
-    hush(){if(hushed)return;hushed=true;lineQueue.length=0;clearTimeout(linePump);clearTimeout(sayLater);sayLater=null;cancelWelcome();narrator.suspend();session.cancelSpeech();hintSpeech?.stop();},
-    unhush(){if(!hushed)return;hushed=false;hintSpeech?.start();},
+    hush(){if(hushed)return;hushed=true;lines.hold();cancelWelcome();narrator.suspend();session.cancelSpeech();hintSpeech?.stop();},
+    unhush(){if(!hushed)return;hushed=false;hintSpeech?.start();lines.go();},
     get hushed(){return hushed;},
     // A show begins: her lesson talk (cues, hints, a greeting) stops; she keeps listening (rule 1) and can still be told things.
-    quiet(){lineQueue.length=0;clearTimeout(linePump);clearTimeout(sayLater);sayLater=null;cancelWelcome();narrator.suspend();hintSpeech?.stop();session.cancelSpeech();},
+    quiet(){lines.clear();cancelWelcome();narrator.suspend();hintSpeech?.stop();session.cancelSpeech();},
     unquiet(){hintSpeech?.start();},
-    silence(){lineQueue.length=0;clearTimeout(linePump);clearTimeout(sayLater);sayLater=null;conversation=null;hearing.ended();cancelWelcome();narrator.suspend();hintSpeech.stop();session.stop(false);clearResume();clearTimeout(stuckTimer);stuckTimer=null;owed=false;onMediaState();},
+    silence(){lines.clear();conversation=null;hearing.ended();cancelWelcome();narrator.suspend();hintSpeech.stop();session.stop(false);clearResume();clearTimeout(stuckTimer);stuckTimer=null;owed=false;onMediaState();},
     requestMemory:()=>ai.requestMemory?.(),
     stopAI(){cancelWelcome();hintSpeech?.invalidate();ai.disable();},
     startAI(){startAI();},

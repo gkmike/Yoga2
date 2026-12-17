@@ -1,16 +1,17 @@
-import { setupCameraPreviewLayout } from '../../devices/display/camera-preview-layout.js?v=0.17.99';
-import { createBars } from '../../devices/bars/index.js?v=0.17.99';
-import { HintManager } from '../talk/hint-manager.js?v=0.17.99';
-import { PoseEvaluationEngine } from './pose-evaluation.js?v=0.17.99';
-import { createPoseDebugOverlay } from './pose-debug.js?v=0.17.99';
-import { CAMERA_FPS, cameraPreferences } from '../../devices/stage-camera/camera-settings.js?v=0.17.99';
-import { humanObservation, humanContext } from '../talk/coach-context.js?v=0.17.99';
-import { CameraSession, createBodyCamera } from '../../devices/body-camera/index.js?v=0.17.99';
-import { createPoseEngine } from './pose-engine.js?v=0.17.99';
-import { feedbackKey, isFreshResult } from './pose-rules.js?v=0.17.99';
-import { poseScores, ScoreDisplay } from './pose-score.js?v=0.17.99';
-import { createMouthActivity } from './mouth-activity.js?v=0.17.99';
-import { el, one } from '../../devices/display/dom.js?v=0.17.99';
+import { poseFiles } from './pose-files.js?v=0.18.7';
+import { setupCameraPreviewLayout } from '../../devices/display/camera-preview-layout.js?v=0.18.7';
+import { createBars } from '../../devices/bars/index.js?v=0.18.7';
+import { HintManager } from '../talk/hint-manager.js?v=0.18.7';
+import { PoseEvaluationEngine } from './pose-evaluation.js?v=0.18.7';
+import { createPoseDebugOverlay } from './pose-debug.js?v=0.18.7';
+import { CAMERA_FPS, cameraPreferences } from '../../devices/stage-camera/camera-settings.js?v=0.18.7';
+import { humanObservation, humanContext } from '../talk/coach-context.js?v=0.18.7';
+import { CameraSession, createBodyCamera } from '../../devices/body-camera/index.js?v=0.18.7';
+import { createPoseEngine } from './pose-engine.js?v=0.18.7';
+import { feedbackKey, isFreshResult } from './pose-rules.js?v=0.18.7';
+import { poseScores, ScoreDisplay } from './pose-score.js?v=0.18.7';
+import { createMouthActivity } from './mouth-activity.js?v=0.18.7';
+import { el, one } from '../../devices/display/dom.js?v=0.18.7';
 
 export function setupPosePanel({ bodyCamera=createBodyCamera() /* 手機相機 (devices/body-camera) */, scheduler=null,onHintChange=()=>{},onZoomChange=()=>{} /* 3D 相機遠近 changed (issue 656: was a page-wide DOM event) */,createSession=options=>new CameraSession(options),onEvaluationTiming=()=>{},now=()=>performance.now(),setTimer=(fn,ms)=>setTimeout(fn,ms),clearTimer=id=>clearTimeout(id),getCaps=()=>({camera:60,analysis:15,maxSide:512}),onTiming=()=>{},onSourceFrame=()=>{},getFrame, isPlaying, isPowerSaving, onMediaState=()=>{},onRuntime=()=>{},onObservation=()=>{},onFailure=()=>{} }) {
   const $ = (id) => el(document, id);
@@ -44,13 +45,14 @@ export function setupPosePanel({ bodyCamera=createBodyCamera() /* 手機相機 (
   const sdkRoot = config.visionRoot || new URL('./vendor/mediapipe/', location.href).href;
   const modelUrl = config.poseModelUrl || new URL('./models/pose_landmarker_lite.task', location.href).href;
   const faceModelUrl = config.faceModelUrl || (globalThis.location ? new URL('./models/face_landmarker.task', location.href).href : './models/face_landmarker.task');
+  const models = poseFiles([modelUrl, faceModelUrl]);
   const mouth = createMouthActivity();
   const effective=()=>{const caps=getCaps(),f=caps.cpuFactor??1,camera=Math.min(preference.value.cameraFPS*f,caps.camera);return {camera:CAMERA_FPS.filter(v=>v<=camera).at(-1)||5,analysis:Math.min(preference.value.analysisFPS*f,caps.analysis)};};
   const updatePolicy=()=>{void session.setFPS(effective().camera);fpsStatus();};
   function fpsStatus(){const f=session.fpsDiagnostics;const text=`相機選擇 ${preference.value.cameraFPS} FPS，生效上限 ${f.requested} FPS，協商 ${f.negotiated??'未知'} FPS；辨識上限 ${effective().analysis} FPS。${f.status==='failed'?'設定失敗，維持原串流。':f.status==='unsupported'?'此瀏覽器不支援即時調整，重新開相機才套用。':''}`;$('camera-fps-status').textContent=text;}
   const session = createSession({scheduler,onTiming,onSourceFrame,requestedFPS:effective().camera,onFPS:fps=>{fpsStatus();onRuntime('camera-fps',{phase:fps.status,requestedFPS:fps.requested,negotiatedFPS:fps.negotiated,analysisFPS:preference.value.analysisFPS,code:fps.error||'none'});},
     video, mediaDevices: bodyCamera.mediaDevices, secure: bodyCamera.secure,
-    createEngine: signal => createPoseEngine({ moduleUrl: `${sdkRoot}vision_bundle.mjs`, wasmRoot: `${sdkRoot}wasm`, modelUrl, faceModelUrl },{signal}),
+    createEngine: signal => models.with((model, face) => createPoseEngine({ moduleUrl: `${sdkRoot}vision_bundle.mjs`, wasmRoot: `${sdkRoot}wasm`, modelUrl: model, faceModelUrl: face },{signal}), {signal}),
     minInterval: () => Math.max(isPowerSaving()?350:0,1000/Math.min(effective().camera,effective().analysis)),
     getContext: () => ({ key: getKey(), frame: getFrame(), playing: isPlaying() }),
     measureLight: () => {
@@ -63,6 +65,7 @@ export function setupPosePanel({ bodyCamera=createBodyCamera() /* 手機相機 (
       } catch { return null; }
     },
     onState: ({ phase, message, preview: showPreview }) => {
+      if(phase==='requesting')models.ahead();
       onRuntime('camera',{phase});fpsStatus();
       if(phase==='error')try{onFailure('camera',session.lastError||'CameraError',{stage:session.lastFailure?.stage||null,error:session.lastFailure?.error||null,context:{message,pipeline:session.diagnostics??null,secure:window.isSecureContext}});}catch{/* diagnostics only */}
       const running = ['requesting', 'loading', 'active'].includes(phase);
