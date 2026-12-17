@@ -21,7 +21,7 @@
 第 2 層  教練        瑜伽課 · 表演 · 地圖上的走跳舞 · 對話（說什麼、聽到什麼）· 姿勢觀察
                      教練會做的事。每一件都能開始、暫停、繼續、結束。
 ─────────────────────────────────────────────────────────────────────────
-第 1 層  裝置        聲音輸出 · 麥克風 · 上下兩列 · 顯示 · 觸控 · 場景鏡頭 · 手機相機 · 顯示卡 · AI
+第 1 層  裝置        聲音輸出 · 麥克風 · 上下兩列 · 顯示 · 觸控 · 場景鏡頭 · 手機相機 · 顯示卡 · AI · 網路
                      一個裝置一個模組群，是那個裝置唯一的出入口。
 ─────────────────────────────────────────────────────────────────────────
 第 0 層  平台        瀏覽器的介面，或 App 給網頁的橋（見 ARCHITECTURE.md）
@@ -35,11 +35,15 @@
 2. **往上只用「通知」。** 下層不認識上層。下層發生的事（一句話講完了、手指拖了多少、相機斷了）用建立時傳進來的函式或事件往上報。
 3. **第 0 層只出現在第 1 層。** `AudioContext`、`speechSynthesis`、`SpeechRecognition`、`getUserMedia`、`addEventListener('pointer…')`、`OrbitControls`、`renderer`、`visualViewport`、`navigator.gpu`、`__yoga2NativeLLM` 這些字，只可以寫在裝置層的檔案裡。這一條可以用程式檢查（見「怎麼守住」）。
 
-## 第 1 層：裝置層的九個模組群
+## 第 1 層：裝置層的模組群
 
 每個模組群放在 `src/devices/<名字>/`，對外只有一個 `index.js`。下面的介面是目標；「現在在哪裡」是搬遷的起點。
 
 ### 聲音輸出 `devices/sound-out`
+
+**聲音歸誰，只有 `floor.js` 決定**（人 2026-12-17：「音樂跟語音現在是同一個module?」）。iPhone 一次只把聲音給一邊，後開始的會搶走。規則三條：沒有音樂要放，就不碰音樂的時鐘；她先說，說完安靜 0.4 秒音樂才回來，故事的句子之間不算安靜；音樂剛回來的 0.8 秒內，她等一下再開口。表演在準備時就先把音樂的時鐘叫起來（`prepare()`），開演時已經在走；等開演才叫，遇到一開場就講話的表演會整場沒有音樂。音樂、加油音樂、聲音開關和每次點畫面都問它，誰都不可以自己 `resume()`。
+
+**她自己要說的話只排一個隊**（`coach/talk/lines.js`）：主持人的口白、故事、課程結束的話都從這裡，一句說完才下一句；暫停時留著，回來從被切斷的那句重說；選了下一個選項或離開關卡就清掉。真正發聲只有 `devices/sound-out/speaker.js`：一句失敗會重試一次，不影響後面的句子；只有瀏覽器要求先點畫面時才全部等。
 
 教練說的話、表演的音樂、加油的音樂，全部從這裡出去。
 
@@ -58,6 +62,33 @@
 「說一句話」在 `speaker.js`（步驟 2 從 `coach/talk/voice-session.js` 搬來）：一次一句、開始和播放的逾時、失敗後重試、iPhone 要先點一下。它是「對話」（`coach/talk/voice-session.js`）的一組方法，和對話共用同一份狀態，所以每一步的先後和原本在同一個檔案時完全一樣。
 
 整頁只有一個聲音時鐘（AudioContext）：`music.js` 建立並看顧它，`cheer.js` 用同一個。暫停時加油音樂停掉自己的音符並記住位置，繼續時從那裡接著放；不去停時鐘。
+
+### 網路 `devices/net`
+
+所有從網路下載的檔案都從這裡進來（人 2026-12-16，issue 761、762 之後：「網路需要有一個獨立的模組，負責 download。太大、fail 了要重傳，都由這個模組負責。要事先把 request 丟出來，不要最後的時候才要」）。
+
+| 介面 | 用途 |
+|---|---|
+| `net.get(url, { priority, bytes, keep, signal, onProgress, onEvent })` → 檔案內容 | 現在就要的檔案。斷了自己接著下載。 |
+| `net.ahead(url, { priority, bytes, keep })` | 等一下會用到的檔案，先要。之後 `get()` 同一個網址，會接上正在下載的那一個，或直接從瀏覽器拿。 |
+| `net.json(url)`、`net.small(url)` | 小檔，不排隊，失敗會再試幾次。 |
+| `net.listen(fn)`、`net.diagnostics` | 給執行紀錄和回報包（`network`）：每個檔案什麼時候要的、什麼時候開始、斷在哪裡、從哪裡接、怎麼結束。 |
+
+規則：
+
+1. **大檔一次一個**，最要緊的先：`NOW`（Luna、門口那一關）→ `SOON`（計程車、相機的兩個模型）→ `LATER`（下一關）。被插隊的保留已經下載的部分，之後接著下載。
+2. **沒有總時間限制，只看有沒有動靜**：20 秒沒有任何資料才算斷，從斷掉的地方接（HTTP Range）。在背景時等人回來。連續好幾次一點進度都沒有才算失敗，而且一定要說出來。
+3. **邊下載邊存**（`store.js`，1 MB 一塊）：網頁被關掉或被系統砍掉，下次從存好的地方接。只存網址帶內容編號（`?v=h-…`）或呼叫的人說不會變的檔案。接起來的檔案要先對過編號才交出去。
+4. **早一點要**：`flow/early.js` 是網頁第一個跑的程式，App 的程式還在下載時就先要 Luna；Luna 好了就先要下一關的場地（`levels.stockNext()`）；相機一被打開，還在等允許的時候就先要兩個模型。加新的大檔時，先想它最早什麼時候知道會用到，在那裡 `ahead()`。
+5. 這個資料夾不引用外面的任何檔案，這樣 `early.js` 才能最先跑。
+
+檔案：`index.js`（排隊）、`file.js`（一個檔案）、`store.js`（存在瀏覽器）、`model-file.js`（網頁版的 AI 模型，約 2 GB：人答應才下載，32 MB 一塊直接寫進硬碟，所以不排在上面的隊伍裡）。
+
+不經過這裡的（`tests/layers.test.js` 有名單，其他地方自己下載會被擋）：`update.js`（更新程式不能依賴任何模組）、`devices/code`（程式檔由瀏覽器的 `import()` 載入，這裡只問伺服器在不在）、回報的上傳。three.js 和 MediaPipe 自己的載入器讀的是這裡拿回來的內容（`blob:`）。
+
+`<script>` 的順序：`early.js` 要放在 importmap 後面。iOS 17 的 Safari 遇到第一個模組之後就不再接受 importmap，整頁會開不起來。
+
+**手機的聲音一次只給一個**（issue 768）：iPhone 上教練開口時，系統會把配樂的時鐘停掉（`interrupted`）。`music.js` 在她說完之前不叫醒它（`talking()`），要叫醒也先等 0.4 秒安靜（點選項那一下會同時叫醒配樂和讓她開口，issue 775），點螢幕、`wish.js`、啦啦隊音樂也都經過同一個 `wake()`；說完後配樂從表演當下的時間接著放。一句話的結束事件一直沒來時，`speaker.js` 等大約兩倍的時間就當作說完（`end-lost`，會記在回報包），不重說，後面的台詞照常。
 
 ### 麥克風 `devices/mic`
 
@@ -121,9 +152,11 @@
 | `limits(source)`：這個來源允許的角度和距離範圍 | 每個來源自己的範圍，不再互相借用、還原。 |
 | `personCanMove`：只讀 | 規則只有一條：沒暫停、來源允許。 |
 
-**狀態：第一部分完成（步驟 3）。** 現在是 `src/devices/stage-camera/`：`index.js`（`createStageCamera()`：`setPosition` / `copyPosition` / `lerpPosition`、`setTarget` / `copyTarget` / `lerpTarget`、`lookAt`、`fov` / `near` / `far` / `aspect` 加 `project()`、`limits`、`update()`、`personCanMove`）、`director.js`（原 `camera-director.js`）、`framing.js`（原 `auto-framing.js`）。主程式、關卡、娛樂模式裡 75 處直接改鏡頭的寫法都改成走這個介面；`tests/layers.test.js` 檢查別處不能再寫鏡頭的位置、鏡頭參數、看的點和轉動範圍。讀（位置、距離、投影）不限制。
+**狀態：第一部分完成（步驟 3）。** 現在是 `src/devices/stage-camera/`：`index.js`（`createStageCamera()`：`setPosition` / `copyPosition` / `lerpPosition`、`setTarget` / `copyTarget` / `lerpTarget`、`lookAt`、`fov` / `near` / `far` / `aspect` 加 `project()`、`limits`、`update()`、`personCanMove`）、`director.js`（原 `camera-director.js`）、`framing.js`（原 `auto-framing.js`）。主程式、關卡、娛樂模式裡 75 處直接改鏡頭的寫法都改成走這個介面；`tests/layers.test.js` 檢查別處不能再寫鏡頭的位置、鏡頭參數、看的點和轉動範圍。讀（位置、距離、投影）不限制。 點小貓時鏡頭跟著來源 `kitten`（`coach/roam/kitten-look.js`，issues 780、782），地圖和課程的鏡頭不會跟它搶。看的時候她蹲下（`kittenLook.crouch`，`play-motion.js crouched()`，issue 795），鏡頭跟著她的眼睛。
 
 `follow(() => 來源)`：鏡頭一次只跟一個來源——`lesson`（上課視角和自動取景）、`map`（小鎮的導演、開門）、`show`（表演的分鏡、表演後滑向瑜伽墊）。這個答案只在 `app.js` 給一次，每次有人寫鏡頭時都會問。每個來源拿到的是 `stageCamera.as(名字)`：輪到它時才寫得進「站在哪、看哪」，其他時候寫了沒有作用，並記在 `refused`（回報包看得到誰在不該寫的時候寫）。鏡頭的焦段和限制不擋：來源離開時自己放回去。表演結束時先把鏡頭放回原處再交出去。
+
+**點 3D 的順序**（`app.js` 的 `onTap` 一處決定）：選單 → 開著的車子鏡頭 → Luna（`coach/model/outfit.js`，連點 7 下換衣服）→ 貓咪（`coach/roam/kitten-look.js`）→ 計程車（`coach/roam/car-cameras.js`）→ 關卡的門和地面。每個模組自己說「這一下是不是我的」。
 
 ### 手機相機 `devices/body-camera`
 
@@ -142,6 +175,8 @@
 ### 顯示卡 `devices/gpu`
 
 顯示卡只有一張，3D 畫面、AI 模型、姿勢模型都在用。誰用了多少、還剩多少、被系統收走時怎麼辦，只有這裡知道（issue 585：教練貼圖 175 MB 加上 AI 模型，iPhone 進關卡時 3D 被收走，連頁面一起重啟）。
+
+**被收走再還回來**（issue 796）：iPhone 會連程式自己畫的圖一起清掉。`drawn.js` 每半秒看一次場景，把新的畫布圖和房間的光（`scene.environment`）各留一份（共最多 64 MB），還回來時放回去。寫場地或房子的人不用做任何事；教練的圖來自她的檔案，另外由 `display/scene.js refreshCoachTextures` 重讀。
 
 | 介面 | 用途 |
 |---|---|
@@ -235,9 +270,11 @@
 
 | 檔案 | 做什麼 |
 |---|---|
+| `flow/level-game.js` | 互動表演（`show-kit/play.js`，破屋翻修、數字門大作戰）：現在第幾題、演完接什麼、中間上課再回來、看過的結局。規則在 `show-kit/play-rules.js`，畫面是 `devices/bars` 的 `choices`。 |
+| `flow/tour.js` | 選單的 Tour：一關一關走過去。 |
 | `flow/play-levels.js`、`play-levels-state.js` | 關卡流程：地圖 → 進場 → 表演 → 上墊 → 上課 → 結果。只決定順序和每一步要叫誰；規則是純函式。 |
-| `flow/level-venue.js`、`level-door.js`、`level-panel.js`、`level-gates.js`、`level-buildings.js`、`level-prefetch.js`、`level-progress.js`、`level-course.js` | 關卡用到的零件：場地載入和預熱、開門、上下兩條裡關卡的字和按鈕（只畫不決定）、地圖上的建築、預先下載、進度、這一關教哪一課。關卡內容在 `levels/`、場地在 `venues/`。 |
-| `flow/renovation-game.js` | 破屋翻修小遊戲的狀態（唯一擁有者）：故事資料（12 輪八點檔）、純函式 reducer、資源（金幣／木材／溫暖／舒適）、體溫／體力（歸零死亡）、延遲後果、13 種結局、成就（localStorage 跨局）。面板只畫它的 view，場地只照它的 flags 變樣。 |
+| `flow/level-venue.js`、`level-door.js`、`level-panel.js`、`level-gates.js`、`level-buildings.js`（樓本身一棟一個檔，在 `src/buildings/`）、`level-prefetch.js`、`level-progress.js`、`level-course.js` | 關卡用到的零件：場地載入和預熱、開門、上下兩條裡關卡的字和按鈕（只畫不決定）、地圖上的建築、預先下載、進度、這一關教哪一課。關卡內容在 `levels/`、場地在 `venues/`。 |
+| `flow/wardrobe.js` | Cosplay 館：可以當教練的有誰（名單在 `coach/model/coaches.js`），點了就下載（`devices/net`）、換上、重新開始。換教練這件事只有 `coach/model/coach-glb.js` 的 `createCoachSwitch` 做，「換教練」卡片也用它。 |
 | `flow/pause.js` | 暫停：誰按住、哪些事要停（issue 578）。 |
 | `flow/menu.js` | ⋯ 選單：打開時按住暫停；Tour 按鈕（從第 1 關瑜伽館開始，每一關走一次）。 |
 | `flow/default-media.js` | 開機和回到 App 時，照人的意願去要相機、麥克風、聲音（規則在 `devices/media-wish.js`）。 |
@@ -299,8 +336,7 @@ src/devices/      第 1 層  sound-out · mic · display · touch · stage-camer
 | **手動鏡頭歸誰** | 場景鏡頭的 `personCanMove`，只有 `app.js` 主迴圈裡一行設定它 | 沒有人設定它。規則是「沒暫停、也沒有表演在用鏡頭 → 人可以轉」。 |
 | **瑜伽課的時間和播放狀態** | `app.js` 的 `dispatch` | `dispatch({ type: 'play' / 'pause' / 'seek' / 'tick' })`。 |
 | **關卡走到哪一步** | `flow/play-levels-state.js`（規則）、`flow/play-levels.js`（執行） | `levels.command(...)`、畫面上的按鈕。 |
-| **表演的時間、音樂、結束時刻** | `coach/show/player.js`（流程只問它結束了沒；`interactive: true` 的表演沒有時鐘結束，由流程在玩家選完／跳過／回地圖時離開） | `levels.pause()` / `levels.resume()`、`levels.showTime`（只讀）。 |
-| **破屋翻修的選擇、資源、結局** | `flow/renovation-game.js` | 面板畫 `renovationView(state)`（下方深色玻璃面板、最多下半屏：事件、體溫/體力/溫暖/舒適條狀圖、Luna 表情；成就在面板內的另一頁；面板可手動收合，選完自動收合播舞台劇演出再展開（每個選擇對應一個 act：`shows/renovation.js` 關鍵幀動作 2.8–4 秒、面板的旁白/Luna 字幕慢慢吐字（每字 70–110ms）並停留 1.7–2.6 秒，面板等字幕播完才展開；跳過兩段式：先加速字幕、再按才跳過整段；數值等演出與字幕過場結束、面板展開後才依序逐個更新（體溫→體力→溫暖→舒適→金幣→木材，只播有變化的）：條狀圖每項 2.4 秒慢慢變長/變短、金幣/木材 1.8 秒數字跳動，間隔 320ms，正在更新的那項高亮放大，選項等全部播完才啟用（結局按鈕亦然）；加速字幕時數值也提前並加速、跳過整段或按「跳過數值」直接到終值；無浮動彈出；粒子、場地燈光/雪勢/火花；Luna 模型無 morph/臉部骨頭，表情用頭頸肩手勢演出），收合/成就頁/演出計時由 `level-panel.js` 擁有；成就頁每項標注觸發條件）、按鈕叫 `act.choice(id)`；選瑜伽時流程用 `game-yoga` 事件去瑜伽墊上真課、`lesson-done` 回到 show 才套用體溫↑體力↓；場地 `venues/cabin.js` 的 `renovate(view)` 照 flags 修窗／生火／補屋頂／牆洞／遺產箱。 |
+| **表演的時間、音樂、結束時刻** | `coach/show/player.js`（流程只問它結束了沒） | `levels.pause()` / `levels.resume()`、`levels.showTime`（只讀）。 |
 | **教練在地圖上的位置和動作** | `coach/roam/play-mode.js`、`coach/roam/play-motion.js` | `playMode.run([...])`；每一格由主迴圈給它經過的時間。 |
 | **AI 模型的選擇和載入** | `llm-choice.js`、`coach/talk/local-ai.js` | App 只照 `llm-choice.js` 的順序做。 |
 | **版本號** | `release.js`（由 `package.json` 產生） | `versioned(url)`。 |
