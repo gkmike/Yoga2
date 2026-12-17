@@ -4,17 +4,27 @@
 
 v0.13.1。以前的測試表與各版數量在 [archive/TESTING-history.md](archive/TESTING-history.md)；執行紀錄見 [VALIDATION](logs/VALIDATION.md)。
 
-## 每次推送（GitHub 自動跑，`.github/workflows/pages.yml`）
+## 兩種測試（2026-12-16：「要真的UT, 不能跑太久！」）
+
+**單元測試**：`npm run check`，本機約 5 秒。每個 PR 只等這個（和 `npm run build`）。
+
+- 只測一個模組，別的東西用替身。不開瀏覽器、不複製整個 App、不真的等時間：時間用 `t.mock.timers` 或把等待的函式傳進去。
+- 一個檔超過 5 秒就失敗（`scripts/unit-tests.mjs`；GitHub 的機器有時慢五倍以上，那裡是 20 秒，只抓卡住的）。慢的改寫，或搬到 `tests/slow/`。
+- 要等時間的測試用 `tests/own-time.js` 的假時鐘，不要真的等。
+
+**整個 App 的檢查**：合併到 `main` 之後 GitHub 才跑（`.github/workflows/pages.yml` 的 `whole-app`），不擋 PR。失敗了就接著修。
 
 ```sh
-npm ci
-npm run check                 # 語法檢查 + Node 單元測試（464 項，約 2 秒）
 npm run build                 # 靜態網站 dist/；index.html 必須和 src 同步
+npm run test:slow             # tests/slow/：每一版蓋樓介面的範例樓整套走一次；Luna 的每個點都不穿過墊子
 npm run test:settings-layout  # Chromium：全螢幕設定選單 6 種版面
+npm run test:building-api     # Chrome：走進範例樓、看表演、接瑜伽課
 npm run test:coach-render     # Chrome：第一次開網站，教練有畫出來（截圖留在 CI）
 npm run test:pose-sheet       # Chrome：Luna 擺出每一課的姿勢，畫成一張姿勢圖（留在 CI，人看）
-npm run test:pose-photo       # 真的照片跑 MediaPipe 骨架（需要 Python 3.12）
+npm run test:pose-photo       # Luna 的半身圖跑 MediaPipe 骨架（需要 Python 3.12）
 ```
+
+改到哪一塊，合併前在本機跑那一塊的就好，例如改選單跑 `test:settings-layout`，改蓋樓介面跑 `test:slow`。
 
 `test:coach-render` 用全新的瀏覽器設定檔（上次存的教練 GLB 不會換掉 Luna），等 3D 準備好，再數畫面上半中間「不是背景」的像素。教練藏起來時是 0，會失敗。也檢查沒有要求已移除的學員模型。
 
@@ -34,9 +44,9 @@ Windows 版可以在 Mac 上用 `windows/package.sh` 建置；在真的 Windows 
 | `mac/test.sh [--packed] [--ai system\|gemma]` | Mac App 在自己的 WebKit 裡：頁面、macOS 語音辨識、3D、中文語音、本機 AI 跑兩句；有 Apple Intelligence 時跑兩次（Apple 內建 AI 一次、Gemma 4 一次）；WebGPU 只回報 |
 | `node scripts/android-self-test.mjs` | 接上的 Android 手機：語音輸出（TextToSpeech）、麥克風聽到手機自己說的「慢一點」、原生 AI |
 | `npm run qa:voice-ai` | 34 句語音指令經過真的 Gemma 4（`.cache/models/` 的模型檔），結果寫到 [voice-ai-results.md](voice-ai-results.md)；加 `-- --models web,system` 也跑這台 Mac 的 Apple Intelligence（用 App 自己的 `SystemLLM.swift`，經 `scripts/system-llm-tool.swift`） |
-| `node scripts/release-test.mjs`（full test） | 整個網頁照人的走法：瑜伽館帶練、issue 段（每個修好的 issue 一個 case：219 沒有重試聲音按鈕、說「重試聲音」有用、聲音按鈕關開；285 教練骨架肩膀；241 瑜伽館縮放與點兩下復原、小鎮拖曳以 Luna 為中心；250 回報問題的訊息在按鈕下方；227 應援舞有音樂、準時結束；251、266 在這裡做不到，看單元測試）、每一關表演和瑜伽、回瑜伽館，約 15 分鐘；`--issues` 只跑到 issue 段。App 的 0.X.0 版發布前跑，網頁版不跑 |
+| `YOGA2_GPU=1 node scripts/release-test.mjs`（full test；一次只跑一個，不和別的測試搶機器） | 整個網頁照人的走法：瑜伽館帶練、issue 段（每個修好的 issue 一個 case：219 沒有重試聲音按鈕、說「重試聲音」有用、聲音按鈕關開；285 教練骨架肩膀；241 瑜伽館縮放與點兩下復原、小鎮拖曳以 Luna 為中心；250 回報問題的訊息在按鈕下方；227 應援舞有音樂、準時結束；251、266 在這裡做不到，看單元測試）、每一關表演和瑜伽、回瑜伽館，約 15 分鐘；`--issues` 只跑到 issue 段。App 的 0.X.0 版發布前跑，網頁版不跑 |
 | `node scripts/check-file-versions.mjs` | 發版前自動跑（`scripts/release.sh`，約半分鐘）：開網頁走過瑜伽館、小鎮和一個關卡，每個從自己網站抓的檔案都要帶這一版的版本號；沒有就擋下不發，並列出是哪支程式、哪一行要的 |
-| `node scripts/run-loop-qa.mjs` | 教練跑完課程，畫面交給真的 MediaPipe，正式的姿勢判斷讀結果（[LOOP_QA.md](LOOP_QA.md)） |
+| `node scripts/prepare-loop-qa.mjs && YOGA2_GPU=1 node scripts/run-loop-qa.mjs --cases tests/loop-qa/cases.json`（先 `npm run build`） | 教練跑完課程，畫面交給真的 MediaPipe，正式的姿勢判斷讀結果（[LOOP_QA.md](LOOP_QA.md)） |
 
 iPhone：`ios/test.sh` 在模擬器跑自我測試；`.ipa` 只能裝在登記過的手機上。各 App 的建置和測試指令見 [BUILD-TEST.md](BUILD-TEST.md)。
 
