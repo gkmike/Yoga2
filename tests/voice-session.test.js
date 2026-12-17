@@ -1,3 +1,4 @@
+import {sentenceMs} from '../src/devices/sound-out/speaker.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { VoiceSession, isNoise } from '../src/coach/talk/voice-session.js';
@@ -117,9 +118,9 @@ test('blocked speech retains microphone and replays the failed AI answer audibly
  assert.equal(h.session.retryAudio(),true);const retried=h.utterances.at(-1);assert.equal(retried.text,'AI 的回答');assert.equal(retried.volume,1);retried.onstart();retried.onend();assert.equal(h.session.audioBlocked,false);assert.equal(h.instances.length,1);
  h.instances[0].result('下一個問題');resolve('新的 AI 回答');await Promise.resolve();await Promise.resolve();assert.equal(h.utterances.at(-1).text,'新的 AI 回答');h.session.stop();
 });
-test('start timeout retry uses browser default voice; playback timeout stays distinct and mute forbids retry',()=>{
+test('start timeout retry uses browser default voice; a sentence whose end never comes is over and mute forbids retry',()=>{
  const h=harness();h.session.acceptText('問題');const old=h.utterances.at(-1),lateStart=old.onstart;h.run(10000);assert.equal(h.session.lastAudioError,'start-timeout');
- assert.equal(h.session.retryAudio(),true);const retry=h.utterances.at(-1);assert.equal(retry.voice,null);lateStart();assert.equal(h.session.speaking,false);retry.onstart();h.run(60000);assert.equal(h.session.lastAudioError,'playback-timeout');h.session.stop();
+ assert.equal(h.session.retryAudio(),true);const retry=h.utterances.at(-1);assert.equal(retry.voice,null);lateStart();assert.equal(h.session.speaking,false);retry.onstart();h.run(sentenceMs(retry.text));assert.equal(h.session.audioEvents.some(e=>e.event==='end-lost'),true);assert.equal(h.session.speaking,false);assert.equal(h.session.lastAudioError,'start-timeout','a lost end is over, not a failure said again (issue 768)');h.session.stop();
  const muted=harness();muted.session.speak('話');muted.run(10000);muted.session.audioEnabled=()=>false;muted.session.primeAudio();assert.equal(muted.session.retryAudio(),false);assert.equal(muted.utterances.length,1);muted.session.stop();
 });
 test('preparation never creates zero-volume utterances, marks readiness or adds timers',()=>{
@@ -172,10 +173,10 @@ test('new user input and manual stop discard failed speech; duplicate retries do
  h.session.beginInput();h.session.cancelSpeech(undefined,{preserveInput:true});assert.equal(h.session.retryAudio(),false);h.session.stop();assert.equal(h.session.failedSpeech,null);assert.equal(h.timers.size,0);
 });
 
-test('a newer text answer during blocked output replaces the retry target instead of reviving an old answer',()=>{
+test('one line that failed does not silence the next: a newer answer is said at once, the old one is not revived',()=>{
  const h=harness({onText:text=>'回答：'+text});h.session.enable();h.session.speak('舊回答');h.run(10000);
- h.instances[0].result('新問題');assert.equal(h.utterances.length,1);assert.equal(h.session.failedSpeech.text,'回答：新問題');assert.equal(h.session.inputActive,false);
- h.session.retryAudio();assert.equal(h.utterances.at(-1).text,'回答：新問題');h.session.stop();
+ h.instances[0].result('新問題');assert.equal(h.utterances.length,2);const u=h.utterances.at(-1);assert.equal(u.text,'回答：新問題');
+ u.onstart();u.onend();h.run(1500);assert.equal(h.utterances.length,2);assert.equal(h.session.waitsForTap,false);h.session.stop();
 });
 
 test('uploaded no-activation case waits for one gesture without timing out, then emits real speech',async()=>{

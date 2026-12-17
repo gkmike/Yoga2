@@ -29,10 +29,15 @@ test('question freezes the course and resumes from the same time only after the 
   h.dispatch({type:'tick',delta:1});assert.equal(h.state.time,8);
  }finally{h.close();}
 });
-test('mute, background and output failure stop guidance and never start microphone',()=>{
+test('one line that failed does not silence the cues after it',()=>{
+ const h=harness();try{
+  h.state.playing=true;h.panel.playbackChanged({type:'play'});h.spoken.at(-1).onerror({error:'synthesis-failed'});const n=h.spoken.length;h.state.time=6;h.panel.playbackChanged({type:'tick'});assert.equal(h.spoken.length,n+1);
+ }finally{h.close();}
+});
+test('mute, background and a browser that wants a tap stop guidance and never start microphone',()=>{
  const h=harness();try{
   h.state.playing=true;h.panel.playbackChanged({type:'play'});h.element('guidance-toggle').checked=false;h.element('guidance-toggle').listeners.change();h.state.time=6;h.panel.playbackChanged({type:'tick'});assert.equal(h.spoken.length,1);
-  h.element('guidance-toggle').checked=true;h.element('guidance-toggle').listeners.change();h.spoken.at(-1).onerror();assert.equal(h.element('guidance-toggle').checked,true);assert.equal(h.panel.mediaStatus.outputBlocked,true);h.state.time=10;h.panel.playbackChanged({type:'tick'});assert.equal(h.spoken.length,2);
+  h.element('guidance-toggle').checked=true;h.element('guidance-toggle').listeners.change();h.spoken.at(-1).onerror({error:'not-allowed'});assert.equal(h.element('guidance-toggle').checked,true);assert.equal(h.panel.mediaStatus.outputBlocked,true);h.state.time=10;h.panel.playbackChanged({type:'tick'});assert.equal(h.spoken.length,2);
   h.element('guidance-toggle').checked=true;h.element('guidance-toggle').listeners.change();globalThis.document.hidden=true;h.events.visibilitychange();assert.equal(h.panel.diagnostics.kind,null);assert.equal(h.microphones,0);
  }finally{h.close();}
 });
@@ -49,6 +54,13 @@ test('standard AI entry serves questions when ready while commands stay determin
   globalThis.document.hidden=true;h.events.visibilitychange();assert.equal(closed,1);assert.equal(h.panel.diagnostics.localAI,'off');assert.equal(h.microphones,0);
   ai.phase='ready';globalThis.document.hidden=true;h.events.visibilitychange();assert.equal(ai.phase,'off');
  }finally{h.close();}
+});
+
+// Issue 775 (「AI 無法現場下載」): on an iPhone's web page the AI cannot run; 重試 was pressed ten times and did nothing.
+test('where the AI can never run there is the reason and no button to press',()=>{
+ let options;const ai={phase:'off',diagnostics:{failure:{code:'IOS_USE_APP',stage:'environment'}},enable(){this.phase='error';options.onState({phase:'error',message:'iPhone 的網頁版不能下載 AI'});},disable(){},ready:false};
+ const h=harness(o=>{options=o;return ai;});
+ try{h.panel.enableAI();for(const id of ['local-ai-retry','local-ai-file-pick','local-ai-details','local-ai-redownload'])assert.equal(h.element(id).hidden,true,id);assert.match(h.element('local-ai-status').textContent,/不能下載 AI/);}finally{h.close();}
 });
 
 test('AI error exposes exact diagnostic and copy fallback never needs microphone',async()=>{
@@ -510,34 +522,37 @@ test('Android app full test, 2026-12-14: in a level\'s lesson nothing heard move
  }finally{h.close();}
 });
 
-test('the sound check, 2026-12-14: a line said after the current one waits for it; both are heard whole', async () => {
+// The clock is the test's own: nothing here waits for real time.
+const pass=async(t,ms)=>{for(let i=0;i<ms;i+=10){t.mock.timers.tick(10);await Promise.resolve();}};
+test('the sound check, 2026-12-14: a line said after the current one waits for it; both are heard whole', async t => { t.mock.timers.enable({apis:['setTimeout']});
  const h=harness();try{
   h.panel.say('完成了，放鬆肩膀，休息一下。');const first=h.spoken.at(-1);first.onstart();
   h.panel.sayAfter('這一節做完了，辛苦了！');
-  await new Promise(r=>setTimeout(r,50));
+  await pass(t,50);
   assert.equal(h.spoken.at(-1),first,'not cut: the first is still the one being said');
-  first.onend();await new Promise(r=>setTimeout(r,450));
+  first.onend();await pass(t,450);
   assert.match(h.spoken.at(-1).text,/這一節做完了/,'then the second');
  }finally{h.close();}
 });
 
-test('the sound check, 2026-12-14: a show\'s lines are said in turn, none cut by the next; a line that waited 6 s is dropped', async () => {
+test('the sound check, 2026-12-14: a show\'s lines are said in turn, none cut by the next; a line that waited 6 s is dropped', async t => { t.mock.timers.enable({apis:['setTimeout']});
  const h=harness();try{
   h.panel.sayInTurn('第一回合');const first=h.spoken.at(-1);first.onstart();
   h.panel.sayInTurn('開打！');
-  await new Promise(r=>setTimeout(r,200));
+  await pass(t,200);
   assert.equal(h.spoken.at(-1),first,'the second waits');
-  first.onend();await new Promise(r=>setTimeout(r,250));
+  first.onend();await pass(t,250);
   assert.equal(h.spoken.at(-1).text,'開打！','then it is said');
  }finally{h.close();}
 });
 
-test('a line waiting for her to finish (sayAfter) is dropped by quiet, hush and silence (issue 653)',async()=>{
+test('a line waiting for her to finish (sayAfter) is dropped by quiet and silence (issue 653); paused (hush), it waits and is said after',async t=>{ t.mock.timers.enable({apis:['setTimeout']});
  for(const stop of ['quiet','hush','silence']){
   const h=harness();try{
-   h.panel.say('第一句。');h.panel.sayAfter('等一下的那句。');h.panel[stop]();if(stop==='hush')h.panel.unhush();
-   await new Promise(r=>setTimeout(r,450));
+   h.panel.say('第一句。');h.panel.sayAfter('等一下的那句。');h.panel[stop]();
+   await pass(t,450);
    assert.equal(h.spoken.some(u=>u.text==='等一下的那句。'),false,`${stop}: the waiting line was spoken`);
+   if(stop==='hush'){h.panel.unhush();assert.equal(h.spoken.at(-1).text,'等一下的那句。');}
   }finally{h.close();}
  }
 });

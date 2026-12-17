@@ -62,15 +62,36 @@ test('layers: the language model is run only in devices/ai (step 6b)', () => {
 });
 
 // Issue 656: hint-display.js, fullscreen.js and fullscreen-tools.js still went to the page themselves.
+// The person, 2026-12-16 (issues 761, 762): one module owns every download. Outside it only:
+//   update.js                    the updater works when everything else fails, so it depends on nothing
+//   devices/code/index.js        asks whether the server answers (not a file); import() itself is the browser's
+//   devices/ai/worker.js         wraps the worker's fetch to name a failed file in the report
+//   devices/sound-out/music.js   hands the net its window's fetch
+//   flow/report-panel.js         sends a report, and asks where to
+// three.js's and MediaPipe's own loaders read what the net brought (blob:), or the small pictures beside it.
+test('layers: files come down only through devices/net', () => {
+  const may = ['update.js', 'update-entry.js', 'devices/code/index.js', 'devices/ai/worker.js', 'devices/sound-out/music.js', 'flow/report-panel.js'];
+  assert.deepEqual(outside(/\bfetch\(|\bXMLHttpRequest\b|\.loadAsync\(/, 'devices/net/').filter(f => !may.includes(f) && f !== 'show-kit/scan.js'), []);
+  for (const f of ['devices/net/index.js', 'devices/net/file.js', 'devices/net/store.js', 'devices/net/model-file.js']) assert.doesNotMatch(code(f), /from '\.\.\//, `${f}: the net imports nothing outside itself (flow/early.js runs it first)`);
+});
+
 test('layers: elements are found only through devices/display/dom.js', () => {
   // update.js is its own script tag, before the app and outside its layers (tests/update.test.js).
   assert.deepEqual(outside(/\bdocument\.(getElementById|querySelector|querySelectorAll)\(/, 'devices/display/dom.js').filter(f => f !== 'update.js'), []);
 });
 
+// 「面板 style 使用者不能改」「要讓人覺得整體是一個遊戲」 (the person, 2026-12-16): a building has a place, a show and words; the
+// panel, the captions and how they look are the app's. (Drawing on a canvas of its own, for a board or a ball, is allowed.)
+test('layers: a building does not touch the page or how it looks', () => {
+  for (const file of files.filter(f => /^(buildings|venues|shows|levels)\//.test(f))) {
+    const text = code(file); assert.doesNotMatch(text, /\bdocument\b(?!\.createElement\('canvas'\)|\.fonts)/, `${file}: document`); assert.doesNotMatch(text, /\.(style|classList|className|innerHTML)\b|<style|\.css\b/, `${file}: the page's look`);
+  }
+});
+
 test('layers: nothing imports from a layer above it', () => {
   // By folder: devices/ (1) < coach/ (2) < flow/ and logs/ (3) < app.js (4). The few files at the top (version,
   // update) belong to no layer: anyone may use them, and they use no layer.
-  const layer = file => file.startsWith('devices/') ? 1 : /^(coach|shows|show-kit|courses)\//.test(file) ? 2 : /^(flow|logs|levels|venues)\//.test(file) ? 3 : file === 'app.js' ? 4 : 0;
+  const layer = file => file.startsWith('devices/') ? 1 : /^(coach|shows|show-kit|courses)\//.test(file) ? 2 : /^(flow|logs|levels|venues|buildings)\//.test(file) ? 3 : file === 'app.js' ? 4 : 0;
   const up = [];
   for (const file of files) {
     const mine = layer(file), dir = file.split('/').slice(0, -1);
@@ -145,9 +166,9 @@ test('issue 675: spans() puts names in as plain text; innerHTML is only for the 
   const button = { kids: null, replaceChildren(...k) { this.kids = k; } };
   spans(doc, button, [['lesson-item-name', '<img src=x onerror=alert(1)>'], ['lesson-number', 3]]);
   assert.equal(button.kids.length, 2); assert.equal(button.kids[0].tag, 'span'); assert.equal(button.kids[0].textContent, '<img src=x onerror=alert(1)>'); assert.equal(button.kids[1].textContent, '3');
-  const { readdirSync, readFileSync, statSync } = await import('node:fs'), { join } = await import('node:path');
-  const root = new URL('../src/', import.meta.url).pathname, offenders = [];
-  const walk = d => { for (const f of readdirSync(d)) { const p = join(d, f); if (statSync(p).isDirectory()) walk(p); else if (p.endsWith('.js') && /\.innerHTML\s*=|insertAdjacentHTML|outerHTML\s*=/.test(readFileSync(p, 'utf8'))) offenders.push(p.slice(root.length)); } };
+  const { readdirSync, readFileSync, statSync } = await import('node:fs'), { join } = await import('node:path'), { fileURLToPath } = await import('node:url');
+  const root = fileURLToPath(new URL('../src/', import.meta.url)), offenders = [];
+  const walk = d => { for (const f of readdirSync(d)) { const p = join(d, f); if (statSync(p).isDirectory()) walk(p); else if (p.endsWith('.js') && /\.innerHTML\s*=|insertAdjacentHTML|outerHTML\s*=/.test(readFileSync(p, 'utf8'))) offenders.push(p.slice(root.length).replaceAll('\\', '/')); } };
   walk(root);
   assert.deepEqual(offenders, ['logs/task-performance-panel.js'], 'only the task chart (its own numbers and labels) writes markup');
 });

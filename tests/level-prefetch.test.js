@@ -4,7 +4,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { packOne } from '../scripts/pack-bundles.mjs';
 import { levelPrefetch } from '../src/flow/level-prefetch.js';
-import { LEVELS } from '../src/levels/index.js';
+import { LEVELS, WITH_FILES } from '../src/levels/index.js';
 
 const fakeFetch = (manifests, log, { gate, packs = {}, asked = [] } = {}) => async (url, opts = {}) => {
   asked.push(url); url = url.replace(/[?&]v=[^&]+$/, '');   // the version (src/versioned.js) is checked on its own below
@@ -53,7 +53,8 @@ test('with a pack: one download, its files kept as blob URLs under their own add
 test('a pack that fails is asked for again, never the small files', async () => {
   const log = [];
   const manifests = { a: { files: [{ file: 'f1' }, { file: 'f2' }], pack: { file: 'a.bin', bytes: 9 } } };
-  await levelPrefetch({ base: 'S/', packs: 'P/', fetch: fakeFetch(manifests, log), URL: { createObjectURL: () => 'blob:x' } }).start({ venue: 'a' });
+  const waits = []; await levelPrefetch({ base: 'S/', packs: 'P/', fetch: fakeFetch(manifests, log), wait: async ms => { waits.push(ms); }, URL: { createObjectURL: () => 'blob:x' } }).start({ venue: 'a' });
+  assert.deepEqual(waits, [1000, 2000], 'a little longer each time');
   assert.deepEqual(files(log), ['P/a.bin', 'P/a.bin', 'P/a.bin']);
 });
 
@@ -130,7 +131,7 @@ test('every show soundtrack is MP3 (plays in every browser), listed in its manif
 test('the person, 2026-12-14 (after 點版號更新 some files were old): manifests and packs carry the release version', async () => {
   const { APP_VERSION } = await import('../src/release.js');
   const asked = [], pack = new Uint8Array(0);
-  await levelPrefetch({ base: 'S/', packs: 'P/', fetch: fakeFetch({ a: { files: [{ file: 'x' }], pack: { file: 'a.bin' } } }, [], { asked }), URL: { createObjectURL: () => 'blob:x' } }).start({ venue: 'a' }).catch(() => {});
+  await levelPrefetch({ base: 'S/', packs: 'P/', fetch: fakeFetch({ a: { files: [{ file: 'x' }], pack: { file: 'a.bin' } } }, [], { asked }), wait: async () => {}, URL: { createObjectURL: () => 'blob:x' } }).start({ venue: 'a' }).catch(() => {});
   assert.ok(asked.length > 0);
   for (const url of asked.filter(u => /manifest\.json|\.bin/.test(u))) assert.match(url, new RegExp(`[?&]v=${APP_VERSION.replaceAll('.', '\\.')}$`), url);
 });
@@ -178,4 +179,21 @@ test('issue 678: a file shared by packs is freed only when the last pack holding
     forget([file]); assert.equal(fromPack(file), file, 'the last holder gone: read from the network again');
     assert.equal(live.size, 0, 'no blob left'); assert.equal(packed.size, 0);
   } finally { globalThis.URL = realURL; }
+});
+
+// The person, 2026-12-16: the next level's pack is asked for while she is still in the yoga hall, by its own hash, into
+// the browser's store; a pack that does not come is said, never taken for done.
+test('stock: the pack into the store long before, nothing opened; a pack that fails says so and is asked for again', async () => {
+  const asked = [], net = { diagnostics: { storing: true }, json: async u => /none/.test(u) ? null : { files: [], packSmall: { file: 'a.s.bin', bytes: 9, sha256: 'abcdef0123456789' } }, ahead: (u, o) => asked.push([u, o.bytes]), get: async () => { throw new TypeError('Load failed'); } };
+  const p = levelPrefetch({ base: 'S/', packs: 'P/', small: () => true, net, URL: { createObjectURL: () => 'blob:x' } });
+  await p.stock([{ venue: 'a', show: 'none' }]); assert.deepEqual(asked, [['P/a.s.bin?v=h-abcdef012345', 9]]);
+  for (let i = 0; i < 2; i++) assert.equal((await p.start({ venue: 'a' })).failed.message, 'Load failed');
+  net.diagnostics.storing = false; asked.length = 0; await p.stock([{ venue: 'b' }]); assert.deepEqual(asked, []);
+});
+
+test('issue 814: a place drawn by code has no files: nothing is asked for, and the door does not wait', async () => {
+  const log = [], p = levelPrefetch({ base: 'S/', withFiles: WITH_FILES, fetch: fakeFetch({}, log) });
+  const got = await p.start({ venue: 'cabin', show: 'cabin' }); p.ahead([{ venue: 'cosplay' }]);
+  assert.deepEqual([log, got.done, got.failed], [[], true, null]);
+  for (const id of WITH_FILES) assert.ok(existsSync(new URL(`../public/shows/${id}/manifest.json`, import.meta.url)), id);
 });
