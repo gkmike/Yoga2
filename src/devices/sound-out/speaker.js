@@ -4,6 +4,8 @@
 // failedSpeech, the audio fields; issue 657). What it needs from the conversation comes as ports: timer /
 // cancelTimer, emit, finishInput, cancelInput, listen / scheduleListen (to hear again after a sentence),
 // echo.remember / echo.expire, and whether the microphone is on.
+/** The longest a sentence may take: about twice a slow voice (four characters a second). */
+export const sentenceMs=text=>Math.min(60000,4000+String(text).length*350);
 export class Speaker {
   /** ports: what it needs from the conversation (voice-session.js), by name, nothing else (issue 657). */
   constructor(ports) {
@@ -35,6 +37,11 @@ export class Speaker {
     if(this.failedSpeech.kind!=='welcome'&&Date.now()-(this.failedSpeech.at||0)>20000){this.failedSpeech=null;return false;}
     return this.retryAudio();
   }
+  /** Nothing can be said before a tap. The only failure that stops the lines after it: one that just failed says nothing
+   *  about the next (it used to silence all of them until a tap). */
+  get waitsForTap(){return Boolean(this.audioBlocked&&(this.audioNeedsGesture||this.lastAudioError==='not-allowed'));}
+  /** A line that failed is said once more in a moment: the one after it waits. */
+  get retrying(){return Boolean(this.again&&this.again===this.failedSpeech&&!this.utterance);}
   retryAudio(){
     if(this.utterance)return Boolean(this.failedSpeech);
     if(!this.failedSpeech||(this.p.inputActive&&!this.audioNeedsGesture)||!this.p.audioEnabled(this.failedSpeech.kind))return false;
@@ -43,7 +50,7 @@ export class Speaker {
   }
   audioFailure(code){
     this.audioBlocked=true;this.audioPrimed=false;this.lastAudioError=code;
-    const reason=code==='not-allowed'?'瀏覽器尚未允許發聲':code==='start-timeout'?'10 秒內未收到開始播放事件；尚不能確定是播放限制、語音佇列或裝置音訊問題':code==='playback-timeout'?'語音播放超過 60 秒仍未結束':`瀏覽器回報 ${code}`;
+    const reason=code==='not-allowed'?'瀏覽器尚未允許發聲':code==='start-timeout'?'10 秒內未收到開始播放事件；尚不能確定是播放限制、語音佇列或裝置音訊問題':`瀏覽器回報 ${code}`;
     const message=`語音播放未完成 [${code}]：${reason}。文字已保留；會自己再試，點畫面任何地方也會重播這句。`;
     this.p.onAudioState({blocked:true,code,message});return message;
   }
@@ -71,6 +78,7 @@ export class Speaker {
     if(this.utterance){this.utterance.onend=null;this.utterance.onerror=null;this.utterance.onstart=null;this.utterance=null;this.p.synthesis?.cancel();}
     this.speaking=false;this.p.onSpeaking(false);
     this.speechKind=kind;this.p.onReply(text,kind);
+    if(this.audioBlocked&&!this.waitsForTap)this.audioBlocked=false;
     if(this.audioBlocked||!this.p.audioEnabled(kind)||!this.p.synthesis||!this.p.Utterance){
       if(this.audioBlocked&&this.p.audioEnabled(kind))this.failedSpeech={text:String(text),kind,rate,at:Date.now()};
       this.speechKind=null;if(kind==='reply')this.p.finishInput('text');this.p.emit('text','已顯示文字回覆。');this.p.scheduleListen();return;
@@ -94,13 +102,17 @@ export class Speaker {
       const failed={text:String(text),kind:failedKind,rate,at:Date.now()};
       this.cancelSpeech(failedKind);this.failedSpeech=failed;const message=this.audioFailure(code);
       // Tried again by itself once (not when the browser wants a tap: that waits for the next tap).
-      if(!retry&&code!=='not-allowed'&&!this.audioNeedsGesture)this.p.timer(()=>{if(this.failedSpeech===failed&&!this.utterance)this.retryAudio();},1500);
+      if(!retry&&code!=='not-allowed'&&!this.audioNeedsGesture){this.again=failed;this.p.timer(()=>{this.again=null;if(this.failedSpeech===failed&&!this.utterance)this.retryAudio();},1500);}
       this.p.onSpeechError(failedKind,{code,message});try{this.p.onFailure('speech',code,{stage:'speak',context:{audio:this.lastAudioSnapshot,rate}});}catch{/* diagnostics only */}this.p.emit('error',message);
     };
     let watchdog=this.p.timer(()=>fail('start-timeout'),10000);this.speechTimer=watchdog;
     utterance.onstart=()=>{
       if(!current())return;
-      this.p.cancelTimer(watchdog);watchdog=this.p.timer(()=>fail('playback-timeout'),60000);this.speechTimer=watchdog;
+      this.p.cancelTimer(watchdog);// The end that never comes (issue 768; iPhone: a sentence cut by another sound): after twice the time it takes to say it,
+      // it is over. Not a failure to say again: the lines after it are waiting, and they used to be dropped.
+      watchdog=this.p.timer(()=>{if(!current())return;const over=utterance.onend;utterance.onend=utterance.onerror=null;
+        const audio=this.audioSnapshot('end-lost',utterance);try{this.p.onFailure('speech','end-lost',{stage:'speak',context:{audio,rate}});}catch{/* diagnostics only */}
+        try{this.p.synthesis.cancel();}catch{/* already stopped */}over();},sentenceMs(text));this.speechTimer=watchdog;
       this.failedSpeech=null;this.audioBlocked=false;this.audioPrimed=true;this.p.onAudioState({blocked:false,message:'語音播放已準備好。'});
       this.audioSnapshot('started',utterance);this.speaking=true;this.p.onSpeaking(true);this.p.emit('speaking',this.p.wanted?'教練回話中，仍在聆聽，可直接說話打斷。':'教練回話中；語音輸入未啟用，可用文字互動。');
     };
@@ -112,10 +124,12 @@ export class Speaker {
     utterance.onerror=event=>fail(event?.error||'synthesis-error');
     this.p.listen();this.p.emit('replying',this.p.wanted?'正在準備教練回覆，仍可說話打斷。':'正在準備教練回覆；可用文字互動。');
     if(!current())return;
-    try{
+    const go=()=>{if(!current())return;try{
       // A previous native utterance may have lost its end event. Clear only an
       // orphan queue, keeping the microphone attached and no synthetic primer.
       if(this.p.synthesis.pending||this.p.synthesis.speaking){this.audioSnapshot('reset-orphan-queue',utterance);this.p.synthesis.cancel();}
-      this.p.synthesis.resume?.();this.audioSnapshot('speak-request',utterance);this.p.synthesis.speak(utterance);}catch(error){fail(error.name||'speak-error');}
+      this.p.synthesis.resume?.();this.audioSnapshot('speak-request',utterance);this.p.synthesis.speak(utterance);}catch(error){fail(error.name||'speak-error');}};
+    // The music has just been started again: a sentence now would have no sound (issue 783).
+    const wait=this.p.soundSettles?.()||0;if(wait>0){this.audioSnapshot('wait-for-sound',utterance);this.p.timer(go,wait);}else go();
   }
 }
