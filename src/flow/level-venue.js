@@ -1,13 +1,16 @@
 // 流程層・關卡 (docs/MODULES.md): the venue and show of a level, loaded and built ahead (while she walks to its
 // door), so the dark screen at the door is short. One at a time; one not taken is freed.
 import * as THREE from 'three';
-import { VENUES, SHOWS } from '../levels/index.js?v=0.17.99';
+import { VENUES, SHOWS } from '../levels/index.js?v=0.18.7';
+
+// A moment, or as soon as the network is back.
+const untilOnline = ms => new Promise(done => { const w = globalThis.window, go = () => { clearTimeout(timer); w?.removeEventListener?.('online', go); done(); }, timer = setTimeout(go, ms); w?.addEventListener?.('online', go); });
 
 /**
  * prefetch: the level's files (level-prefetch.js). mark(name): a step reached, for the door's timing.
  * take(level, { warm }) → Promise<{ venue, show }>; entering: the job at the door now (which code has arrived).
  */
-export function createVenueLoader({ scene, camera, renderer = null, picture = null, quality = () => 'normal', prefetch, mark = () => {}, code = { load: (name, fn) => fn() } /* devices/code: why a load failed */ }) {
+export function createVenueLoader({ people, pause = untilOnline, scene, camera, renderer = null, picture = null, quality = () => 'normal', prefetch, mark = () => {}, code = { load: (name, fn) => fn() } /* devices/code: why a load failed */ }) {
   let prepared = null, entering = null;
   function prepare(here) {
     // The walk's download goes on (the same list is not started twice); the venue is built only
@@ -23,8 +26,8 @@ export function createVenueLoader({ scene, camera, renderer = null, picture = nu
     entering = job;
     job.promise = Promise.all([code.load(`venue:${here.venue}`, () => VENUES[here.venue]()).then(m => { job.code.venue = true; mark('venue-code'); return m; }), here.show ? code.load(`show:${here.show}`, () => SHOWS[here.show]()).then(m => { job.code.show = true; mark('show-code'); return m; }) : null])
       .then(async ([venueModule, showModule]) => {
-        await files; mark('files');
-        const venue = await venueModule.default.build({ THREE, renderer, quality: quality() });
+        const came = await files; if (came?.failed) throw Object.assign(new Error(`files: ${came.failed.message || came.failed}`, { cause: came.failed }), { why: 'download' }); mark('files');
+        const venue = await venueModule.default.build({ THREE, renderer, quality: quality(), people });
         // A frame between building and warming: two short pauses in the walk, not one long one.
         await new Promise(done => requestAnimationFrame(() => done()));
         if (job.warm) await warm(venue);
@@ -73,8 +76,21 @@ export function createVenueLoader({ scene, camera, renderer = null, picture = nu
       check();
     });
   }
+  /**
+   * arrive(here, { warm, still, slow }): take(), and where the network does not bring the files it goes on asking for as long as
+   * the person stands at the door (still()): never back to the map for a slow network (the person, 2026-12-16:
+   * 「網路來不及下載的關卡會進不去」). slow(n): the n-th time it did not come. What came is kept (devices/net).
+   */
+  const NETWORK = ['download', 'server-down'];
+  async function arrive(here, { warm = false, still = () => true, slow = () => {} } = {}) {
+    for (let n = 1; ; n++) {
+      try { return await take(here, { warm }); }
+      catch (error) { if (!NETWORK.includes(error?.why) || !still()) throw error; slow(n); await pause(Math.min(2000 * n, 10000)); if (!still()) throw error; }
+    }
+  }
+  function take(here, { warm = false } = {}) { const job = prepare(here); job.warm = warm; prepared = null; job.taken = true; return job.promise; }
   return {
-    take(here, { warm = false } = {}) { const job = prepare(here); job.warm = warm; prepared = null; job.taken = true; return job.promise; },
+    arrive, take,
     get entering() { return entering; },
   };
 }
