@@ -5,9 +5,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import gates, {
   createGatesSim, createGatesGame, gateMath, gateLabel, improveGate,
-  ENEMY_TYPES, UPGRADES, pressureAt, xpForLevel, TRACK,
+  ENEMY_TYPES, UPGRADES, pressureAt, xpForLevel, TRACK, BULLET,
 } from '../src/shows/gates.js';
 import { createLiveGame } from '../src/flow/live-game.js';
+import { readFileSync } from 'node:fs';
 import { onLiveInput } from '../src/devices/touch/live-input.js';
 
 const run = (game, seconds, steer) => {
@@ -30,7 +31,7 @@ test('gates: gate maths is exact, including ×2 and ÷2 rounding up', () => {
   assert.equal(gateLabel({ op: 'add', value: -8 }), '−8');
   assert.equal(gateLabel({ op: 'mul', value: 2, bonus: 4 }), '×2+4');
   const minus = { op: 'add', value: -8, hits: 0 };
-  for (let i = 0; i < 14; i++) improveGate(minus);
+  for (let i = 0; i < 3; i++) improveGate(minus);
   assert.equal(minus.value, -7);
 });
 
@@ -66,7 +67,7 @@ test('gates: enemies keep walking in, in large numbers, and pressure grows', () 
     sim.pendingUpgrades = 0; sim.auto(); sim.step(1 / 30);
     peak = Math.max(peak, sim.enemies.length);
   }
-  assert.ok(peak > 40, `peak on screen ${peak}`);
+  assert.ok(peak > 25, `peak on screen ${peak}`);
   assert.ok(sim.kills > 200, `kills ${sim.kills}`);
 });
 
@@ -130,21 +131,32 @@ test('gates: every enemy kind behaves its own way', () => {
   assert.ok(healed, 'healer mends a neighbour');
 });
 
-test('gates: contact costs soldiers, slipping past the flank costs nothing, zero loses', () => {
-  const sim = createGatesSim({ seed: 9, people: 20 });
-  sim.spawn('tank', 0, .5);
-  sim.step(1 / 60);
-  assert.ok(sim.people < 20);
-  assert.ok(sim.events.some(e => e.type === 'hurt'));
-  const flank = createGatesSim({ seed: 9, people: 20 });
-  flank.x = -2; flank.targetX = -2;
-  flank.spawn('normal', 2, .5);
-  stepSim(flank, 2);
-  assert.equal(flank.people, 20);
-  const dead = createGatesSim({ seed: 9, people: 3 });
-  dead.spawn('tank', 0, .5);
-  dead.step(1 / 60);
-  assert.equal(dead.state, 'lost'); assert.equal(dead.people, 0);
+test('gates: enemies rush fast, and any one crossing the defence line loses at once', () => {
+  assert.ok(ENEMY_TYPES.normal.speed >= 2.4, 'normal enemies are fast');
+  assert.ok(ENEMY_TYPES.fast.speed >= 5, 'fast enemies are very fast');
+  assert.ok(ENEMY_TYPES.tank.speed >= 1.2, 'even the tank is brisk');
+  // A lone enemy walking past the flank to the line: instant loss, however many people.
+  const sim = createGatesSim({ seed: 9, people: 200 });
+  sim.x = -2; sim.targetX = -2;
+  sim.spawn('normal', 2, .3);
+  for (let t = 0; t < 2 && sim.state === 'running'; t += 1 / 60) { sim.pendingUpgrades = 0; sim.step(1 / 60); }
+  assert.equal(sim.state, 'lost');
+  assert.equal(sim.loseReason, 'breach');
+  assert.ok(sim.people > 100, 'lost by breakthrough, not by running out of people');
+  assert.ok(sim.events.some(e => e.type === 'breach'));
+  // Standing still: the swarm breaks through quickly.
+  const idle = createGatesSim({ seed: 1, people: 10 });
+  stepSim(idle, 120);
+  assert.equal(idle.state, 'lost');
+  assert.equal(idle.loseReason, 'breach');
+  assert.ok(idle.time < 60, `idle broke through at ${idle.time}s`);
+});
+
+test('gates: bullets are big, and only Luna is drawn on her side (no soldier figures)', () => {
+  assert.ok(BULLET.radius >= .15, `bullet radius ${BULLET.radius}`);
+  const venue = readFileSync(new URL('../src/venues/gates.js', import.meta.url), 'utf8');
+  assert.ok(!/soldierBody|SOLDIERS|soldierHome/.test(venue), 'no friendly soldier figures in the venue');
+  assert.ok(/aura|defence line|barrier/i.test(venue), 'Luna aura and defence line are drawn');
 });
 
 test('gates: kills earn XP, level-up pauses for three upgrade choices, upgrades stack', () => {

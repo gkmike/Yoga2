@@ -1,15 +1,18 @@
 // 數字門大作戰, by gkmike: the number-gate game from the ads, played for real — but standing
-// still. Luna and a crowd of tiny soldiers hold a fixed spot and shoot non-stop; the person drags
-// left and right to reposition the formation. Enemies walk in from far away in large numbers and
-// keep coming, in many kinds (fast, tank, splitter, shielded, zigzag, spitter, bomber, healer),
-// stronger every minute, ending with a boss. Number gates descend now and then (+n, −n, ×2, ÷2 —
-// exact maths on the soldier count; shooting a gate improves it). Kills earn XP; each level-up
-// pauses for a choice of three weapon upgrades. A yoga lesson first doubles the soldiers.
+// still. Only Luna is drawn on her side; her soldier count is a number (HUD, firepower, gates).
+// She holds a glowing defence line and shoots non-stop; the person drags left and right to move
+// her. Enemies rush in fast, in large numbers and many kinds (fast, tank, splitter, shielded,
+// zigzag, spitter, bomber, healer), stronger every minute, ending with a boss. Any enemy that
+// crosses the defence line ends the game at once. Number gates descend now and then (+n, −n, ×2,
+// ÷2 — exact maths on the count; shooting a gate improves it). Kills earn XP; each level-up
+// pauses for a choice of three weapon upgrades. A yoga lesson first doubles the count.
 // This is a live show (flow/live-game.js), not a play(): the simulation below is pure and seeded,
 // the venue (venues/gates.js) draws it, and the flow owns the fingers and the lesson round-trip.
 import { POSES } from '../show-kit/poses.js?v=0.18.7';
 
-export const TRACK = Object.freeze({ half: 2.2, gateX: 1.15, start: 10, depth: 30, runSeconds: 150, bossAt: 132 });
+export const TRACK = Object.freeze({ half: 2.2, gateX: 1.15, start: 10, depth: 38, runSeconds: 150, bossAt: 132, lineZ: 0 });
+/** Big glowing bullets: radius in world units, growing with damage upgrades. */
+export const BULLET = Object.freeze({ radius: .17, speed: 56, hitPad: .24 });
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 export const rngOf = seed => { let s = (seed >>> 0) || 1; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; };
 
@@ -22,8 +25,8 @@ export const gateGood = gate => gate.op === 'mul' || (gate.op === 'add' && gate.
 /** A bullet into a gate: every few hits it gets a little kinder. Returns true when it changed. */
 export function improveGate(gate) {
   gate.hits = (gate.hits || 0) + 1;
-  if (gate.op === 'div') { if (gate.hits < 18) return false; gate.op = 'add'; gate.value = -5; gate.hits = 0; return true; }
-  if (gate.hits < (gate.op === 'mul' ? 16 : 14)) return false;
+  if (gate.op === 'div') { if (gate.hits < 4) return false; gate.op = 'add'; gate.value = -5; gate.hits = 0; return true; }
+  if (gate.hits < (gate.op === 'mul' ? 4 : 3)) return false;
   gate.hits = 0;
   if (gate.op === 'mul') { if ((gate.bonus || 0) >= 10) return false; gate.bonus = (gate.bonus || 0) + 2; }
   else { if (gate.value >= 40) return false; gate.value += 1; }
@@ -32,23 +35,23 @@ export function improveGate(gate) {
 
 /** The enemy kinds: when each joins, how it looks (venue) and how it behaves (sim). */
 export const ENEMY_TYPES = Object.freeze({
-  normal:  { name: '普通兵', icon: '👹', at: 0,   hp: 3,   speed: 1.15, scale: .62, r: .34, loss: 1, xp: 1, color: 0xe84a4a },
-  fast:    { name: '疾風小兵', icon: '💨', at: 12,  hp: 2,   speed: 2.5,  scale: .42, r: .24, loss: 1, xp: 1, color: 0xff9f2e },
-  zigzag:  { name: '蛇行怪', icon: '🐍', at: 25,  hp: 5,   speed: 1.5,  scale: .55, r: .3,  loss: 1, xp: 2, color: 0x9b59d0 },
-  tank:    { name: '重裝坦克', icon: '🛡️', at: 38,  hp: 55,  speed: .55, scale: 1.35, r: .72, loss: 6, xp: 8, color: 0x8a2f3a },
-  splitter:{ name: '分裂怪', icon: '🫧', at: 50,  hp: 9,  speed: 1.05, scale: .8,  r: .44, loss: 2, xp: 3, color: 0x2ec4a6 },
-  shield:  { name: '護盾兵', icon: '🔰', at: 62,  hp: 10,  speed: .95, scale: .68, r: .38, loss: 2, xp: 4, color: 0x3e7fe8, shield: 16 },
-  spitter: { name: '噴吐怪', icon: '🤢', at: 76,  hp: 11,  speed: 1.0,  scale: .66, r: .36, loss: 2, xp: 4, color: 0x7bc62e },
-  bomber:  { name: '自爆怪', icon: '💣', at: 90,  hp: 7,  speed: 1.9,  scale: .58, r: .34, loss: 7, xp: 4, color: 0x333a45 },
-  healer:  { name: '治療怪', icon: '💚', at: 104, hp: 14,  speed: .85, scale: .64, r: .36, loss: 2, xp: 6, color: 0xff6b9d },
-  mini:    { name: '小分裂體', icon: '🫧', at: 1e9, hp: 4,   speed: 1.9,  scale: .38, r: .22, loss: 1, xp: 1, color: 0x63e6c8 },
+  normal:  { name: '普通兵', icon: '👹', at: 0,   hp: 3,   speed: 2.6, scale: .62, r: .34, loss: 1, xp: 1, color: 0xe84a4a },
+  fast:    { name: '疾風小兵', icon: '💨', at: 12,  hp: 2,   speed: 5.4,  scale: .42, r: .24, loss: 1, xp: 1, color: 0xff9f2e },
+  zigzag:  { name: '蛇行怪', icon: '🐍', at: 25,  hp: 5,   speed: 3.4,  scale: .55, r: .3,  loss: 1, xp: 2, color: 0x9b59d0 },
+  tank:    { name: '重裝坦克', icon: '🛡️', at: 38,  hp: 55,  speed: 1.3, scale: 1.35, r: .72, loss: 6, xp: 8, color: 0x8a2f3a },
+  splitter:{ name: '分裂怪', icon: '🫧', at: 50,  hp: 9,  speed: 2.4, scale: .8,  r: .44, loss: 2, xp: 3, color: 0x2ec4a6 },
+  shield:  { name: '護盾兵', icon: '🔰', at: 62,  hp: 10,  speed: 2.15, scale: .68, r: .38, loss: 2, xp: 4, color: 0x3e7fe8, shield: 16 },
+  spitter: { name: '噴吐怪', icon: '🤢', at: 76,  hp: 11,  speed: 2.3,  scale: .66, r: .36, loss: 2, xp: 4, color: 0x7bc62e },
+  bomber:  { name: '自爆怪', icon: '💣', at: 90,  hp: 7,  speed: 4.3,  scale: .58, r: .34, loss: 7, xp: 4, color: 0x333a45 },
+  healer:  { name: '治療怪', icon: '💚', at: 104, hp: 14,  speed: 1.95, scale: .64, r: .36, loss: 2, xp: 6, color: 0xff6b9d },
+  mini:    { name: '小分裂體', icon: '🫧', at: 1e9, hp: 4,   speed: 4.4,  scale: .38, r: .22, loss: 1, xp: 1, color: 0x63e6c8 },
 });
 /** Spawn pressure over time: interval shrinks, batches and HP grow. */
 export const pressureAt = t => ({
-  interval: Math.max(.28, 1.25 - t * .007),
-  batch: 2 + Math.floor(t / 18),
-  hpMult: 1 + t / 60,
-  speedMult: 1 + t / 260,
+  interval: Math.max(.3, 1.45 - t * .009),
+  batch: 2 + Math.floor(t / 15),
+  hpMult: 1 + t / 78,
+  speedMult: 1 + t / 190,
 });
 const GATE_PAIRS = [
   [{ op: 'add', value: 10 }, { op: 'add', value: -8 }],
@@ -70,7 +73,7 @@ export const UPGRADES = Object.freeze([
   { id: 'reinforce', icon: '🪖', name: '士兵增援', text: '士兵 +12', apply: (w, sim) => { sim.people = Math.min(999, sim.people + 12); sim.lastGainAt = sim.time; } },
   { id: 'boots',   icon: '👟', name: '移動速度', text: '左右移動更快', max: 3, apply: w => { w.move *= 1.3; } },
 ]);
-export const xpForLevel = level => 13 + level * 13;
+export const xpForLevel = level => 12 + level * 12;
 
 /**
  * The defence itself. Coordinates: x sideways (−half..half), z = distance ahead of the squad
@@ -82,9 +85,9 @@ export function createGatesSim({ seed = 1, people = TRACK.start } = {}) {
   const sim = {
     people, x: 0, targetX: 0, vx: 0, time: 0, state: 'running',
     bullets: [], enemies: [], gates: [], spits: [], boss: null, events: [],
-    kills: 0, shots: 0, score: 0, fireAcc: 0, spawnAcc: 0, gateAt: 16, gateIndex: 0,
+    kills: 0, shots: 0, score: 0, fireAcc: 0, spawnAcc: 0, gateAt: 10, gateIndex: 0,
     shake: 0, flash: 0, lastGainAt: -9, message: '', messageAt: -9,
-    level: 1, xp: 0, pendingUpgrades: 0, announced: new Set(), bossSpawned: false,
+    level: 1, xp: 0, pendingUpgrades: 0, announced: new Set(), bossSpawned: false, loseReason: '', danger: 99, warnedAt: -9,
     weapon: { rate: 1, damage: 1, lanes: 1, pierce: 0, blast: 0, frost: 0, chain: 0, move: 1, taken: {} },
   };
   let nextId = 1;
@@ -96,7 +99,7 @@ export function createGatesSim({ seed = 1, people = TRACK.start } = {}) {
     sim.people -= loss; sim.shake = Math.min(1, .35 + loss * .05); sim.flash = 1;
     sim.events.push({ type: 'hurt', loss, x });
     say(`💥 損失 ${loss} 人！剩 ${Math.max(0, sim.people)} 人`);
-    if (sim.people <= 0) { sim.people = 0; sim.state = 'lost'; sim.events.push({ type: 'lost' }); }
+    if (sim.people <= 0) { sim.people = 0; sim.state = 'lost'; sim.loseReason = 'people'; sim.events.push({ type: 'lost' }); }
   };
   sim.hurt = hurt;
   function spawn(type, x, z) {
@@ -139,7 +142,8 @@ export function createGatesSim({ seed = 1, people = TRACK.start } = {}) {
       return;
     }
     e.hp -= dmg;
-    if (sim.weapon.frost) e.slowUntil = sim.time + 1.1;
+    e.z += e.type === 'tank' ? .015 : .055; // big bullets shove them back a step
+    if (sim.weapon.frost) e.slowUntil = sim.time + 1.3;
     sim.events.push({ type: e.hp <= 0 ? 'boom' : 'spark', x: e.x, z: e.z, big: e.hp <= 0, kind: e.type });
     if (sim.weapon.blast && bullet) {
       const radius = .55 + sim.weapon.blast * .4;
@@ -220,7 +224,7 @@ export function createGatesSim({ seed = 1, people = TRACK.start } = {}) {
     if (sim.time >= sim.gateAt && !sim.bossSpawned) { spawnGatePair(); sim.gateAt = sim.time + 26; }
     if (!sim.bossSpawned && sim.time >= TRACK.bossAt) spawnBoss();
     const w = sim.weapon;
-    sim.fireAcc += dt * Math.min(24, 8 + sim.people * .25) * w.rate;
+    sim.fireAcc += dt * Math.min(27, 11 + sim.people * .18) * w.rate;
     while (sim.fireAcc >= 1 && sim.bullets.length < 300) {
       sim.fireAcc -= 1;
       for (let lane = 0; lane < w.lanes; lane++) {
@@ -234,17 +238,25 @@ export function createGatesSim({ seed = 1, people = TRACK.start } = {}) {
     }
     if (sim.fireAcc > 3) sim.fireAcc = 3;
     for (const b of sim.bullets) {
-      const was = b.z; b.z += 42 * dt;
+      const was = b.z; b.z += BULLET.speed * dt;
+      // Big orbs bend a little toward the nearest enemy ahead: fast foes can still be hit.
+      let aim = null, aimD = 1.7;
+      for (const e of sim.enemies) {
+        if (e.hp <= 0 || e.z < b.z - 1) continue;
+        const d = Math.abs(e.x - b.x) + Math.max(0, e.z - b.z) * .04;
+        if (d < aimD) { aimD = d; aim = e; }
+      }
+      if (aim) b.x += clamp((aim.x - b.x) * dt * 7, -dt * 6, dt * 6);
       if (b.z > TRACK.depth + 6) { b.dead = true; continue; }
       const foe = sim.enemies.find(e => e.hp > 0 && e.lastBullet !== b.id
-        && Math.abs(e.z - b.z) < .7 && Math.abs(e.x - b.x) < e.r + .14);
+        && Math.abs(e.z - b.z) < .7 && Math.abs(e.x - b.x) < e.r + BULLET.hitPad);
       if (foe) {
         foe.lastBullet = b.id;
-        damageEnemy(foe, w.damage, b);
+        damageEnemy(foe, w.damage + Math.floor(sim.people / 45), b);
         if (b.pierce > 0) b.pierce--; else b.dead = true;
         continue;
       }
-      const gate = sim.gates.find(g => !g.passed && was < g.z && b.z >= g.z && Math.abs(b.x - g.side * TRACK.gateX) < 1.05);
+      const gate = b.id % 5 === 0 ? sim.gates.find(g => !g.passed && was < g.z && b.z >= g.z && Math.abs(b.x - g.side * TRACK.gateX) < 1.05) : null; // only some orbs strike the gate; the rest fly through to the enemy
       if (gate) {
         b.dead = true;
         if (improveGate(gate)) { gate.text = gateLabel(gate); gate.kind = gateGood(gate); sim.events.push({ type: 'gateUp', x: gate.side * TRACK.gateX, z: gate.z, label: gateLabel(gate) }); }
@@ -253,7 +265,7 @@ export function createGatesSim({ seed = 1, people = TRACK.start } = {}) {
       }
       const boss = sim.boss;
       if (boss && boss.hp > 0 && boss.lastBullet !== b.id && Math.abs(boss.z - b.z) < 1.1 && Math.abs(boss.x - b.x) < boss.r) {
-        boss.lastBullet = b.id; boss.hp -= w.damage; boss.flash = 1;
+        boss.lastBullet = b.id; boss.hp -= w.damage + Math.floor(sim.people / 45); boss.flash = 1;
         sim.events.push({ type: 'spark', x: b.x, z: boss.z, big: sim.shots % 7 === 0 });
         if (w.blast) sim.events.push({ type: 'blast', x: b.x, z: boss.z, radius: .8 + w.blast * .4 });
         if (b.pierce > 0) b.pierce--; else b.dead = true;
@@ -267,23 +279,23 @@ export function createGatesSim({ seed = 1, people = TRACK.start } = {}) {
     sim.bullets = sim.bullets.filter(b => !b.dead);
     for (const gate of sim.gates) {
       if (gate.passed) continue;
-      gate.z -= 2.3 * dt;
+      gate.z -= 3.4 * dt;
       if (gate.z > .4) continue;
       gate.passed = true;
       if ((sim.x < 0 ? -1 : 1) !== gate.side) continue;
       const before = sim.people;
-      sim.people = clamp(gateMath(gate, before), 0, 240);
+      sim.people = clamp(gateMath(gate, before), 0, 120);
       const delta = sim.people - before;
       if (delta > 0) sim.lastGainAt = sim.time;
       sim.events.push({ type: 'gate', x: gate.side * TRACK.gateX, z: 0, label: gateLabel(gate), delta, good: delta >= 0 });
       say(delta >= 0 ? `✨ ${gateLabel(gate)}！人數 ${before} → ${sim.people}` : `💔 ${gateLabel(gate)}！人數 ${before} → ${sim.people}`);
-      if (sim.people <= 0) { sim.state = 'lost'; sim.events.push({ type: 'lost' }); }
+      if (sim.people <= 0) { sim.state = 'lost'; sim.loseReason = 'people'; sim.events.push({ type: 'lost' }); }
     }
     sim.gates = sim.gates.filter(g => !g.passed);
     for (const e of sim.enemies) {
       if (e.hp <= 0) continue;
       e.flash = Math.max(0, e.flash - dt * 7);
-      const slowed = sim.time < e.slowUntil ? .45 : 1;
+      const slowed = sim.time < e.slowUntil ? .32 : 1;
       if (e.type === 'zigzag') e.x = clamp(e.baseX + Math.sin(sim.time * 2.6 + e.wob) * .85, -2.3, 2.3);
       if (e.type === 'shield' && e.shieldHp < e.shieldMax && sim.time - e.lastHitAt > 4) e.shieldHp = Math.min(e.shieldMax, e.shieldHp + dt * 6);
       if (e.type === 'healer' && sim.time >= e.healAt) {
@@ -308,16 +320,19 @@ export function createGatesSim({ seed = 1, people = TRACK.start } = {}) {
         e.z -= e.speed * slowed * dt;
         if (e.type !== 'zigzag') e.baseX = e.x;
       }
-      if (e.hp > 0 && e.z <= .55) {
-        if (Math.abs(e.x - sim.x) < formationHalf() + e.r * .5) {
-          e.hp = 0;
-          sim.events.push({ type: 'boom', x: e.x, z: e.z, big: true, kind: e.type });
-          hurt(e.loss, e.x);
-        } else e.z -= e.speed * dt;
-        if (e.z < -1.2) e.hp = 0;
+      // The defence line is absolute: any enemy body crossing it ends the game at once,
+      // however many soldiers are left. (Spitters hold their range; bombers blow up first.)
+      if (e.hp > 0 && e.z <= TRACK.lineZ) {
+        sim.state = 'lost'; sim.loseReason = 'breach'; sim.shake = 1; sim.flash = 1;
+        sim.events.push({ type: 'breach', x: e.x, z: 0, kind: e.type }, { type: 'lost' });
+        say('🚨 敵人突破防線！');
       }
     }
-    sim.enemies = sim.enemies.filter(e => e.hp > 0 && e.z > -1.4);
+    sim.enemies = sim.enemies.filter(e => e.hp > 0);
+    sim.danger = sim.enemies.reduce((m, e) => Math.min(m, e.z), sim.boss?.hp > 0 ? sim.boss.z : 99);
+    if (sim.state === 'running' && sim.danger < 6 && sim.time - sim.warnedAt > 2.5) {
+      sim.warnedAt = sim.time; say('⚠️ 敵人快到防線了！別讓牠走到底！');
+    }
     for (const s of sim.spits) {
       s.x += s.vx * dt; s.z += s.vz * dt;
       if (s.z <= .5 && Math.abs(s.x - sim.x) < formationHalf() * .8) { s.dead = true; hurt(3, s.x); }
@@ -327,12 +342,18 @@ export function createGatesSim({ seed = 1, people = TRACK.start } = {}) {
     const boss = sim.boss;
     if (boss && boss.hp > 0) {
       boss.flash = Math.max(0, boss.flash - dt * 7);
-      if (boss.z > 13) boss.z -= 1.5 * dt;
+      if (boss.z > 13) boss.z -= 2.2 * dt;
       else {
         boss.x = Math.sin(sim.time * .5) * 1.3;
         if (sim.time >= boss.spitAt) {
           boss.spitAt = sim.time + 1.7;
           for (const off of [-1, 0, 1]) sim.spits.push({ x: boss.x + off * .8, z: boss.z, vx: clamp((sim.x - boss.x) / 1.8, -1.6, 1.6) + off * .5, vz: -6.6 });
+        }
+        boss.z -= .16 * dt; // it keeps coming: kill it before it reaches the line
+        if (boss.z <= TRACK.lineZ + 1) {
+          sim.state = 'lost'; sim.loseReason = 'breach'; sim.shake = 1; sim.flash = 1;
+          sim.events.push({ type: 'breach', x: boss.x, z: 0, kind: 'boss' }, { type: 'lost' });
+          say('🚨 巨型敵人突破防線！');
         }
         if (sim.time >= boss.chargeAt) {
           boss.chargeAt = sim.time + 6;
@@ -369,8 +390,8 @@ export function createGatesSim({ seed = 1, people = TRACK.start } = {}) {
       let score = -Math.abs(cx - sim.x) * .6;
       for (const e of sim.enemies) {
         const dz = Math.max(0, 16 - e.z);
-        score += Math.max(0, 1.4 - Math.abs(e.x - cx)) * (1 + dz * .12) * (e.type === 'healer' ? 2.2 : e.type === 'bomber' ? 1.6 : 1);
-        if (e.z < 4 && Math.abs(e.x - cx) < formationHalf()) score -= 6;
+        score += Math.max(0, 1.5 - Math.abs(e.x - cx)) * (1 + dz * .3) * (e.type === 'healer' ? 2 : e.type === 'bomber' ? 1.8 : 1);
+        if (e.z < 7) score += Math.max(0, 1.6 - Math.abs(e.x - cx)) * (7 - e.z) * 1.6; // nearest to the line first
       }
       for (const s of sim.spits) if (s.z < 6 && Math.abs(s.x - cx) < .9) score -= 8;
       if (sim.boss && sim.boss.hp > 0) score += Math.max(0, 1.8 - Math.abs(sim.boss.x - cx)) * 2.4;
@@ -407,7 +428,7 @@ export function createGatesGame({ lesson = () => {}, seed = 1, tour = false } = 
       }
       return false;
     },
-    backFromLesson() { taught = true; start(TRACK.start * 2); sim.message = '🧘 瑜伽做完，士兵翻倍！20 人守住陣地！'; sim.messageAt = 0; },
+    backFromLesson() { taught = true; start(TRACK.start * 2); sim.message = '🧘 瑜伽做完，人數翻倍！20 人火力守住防線！'; sim.messageAt = 0; },
     drag(dx, width) { if (phase === 'running' && width > 0) sim.targetX = clamp(sim.targetX + dx / width * 6.4, -TRACK.half, TRACK.half); },
     key(dir) { if (phase === 'running') sim.targetX = clamp(sim.targetX + dir * .55, -TRACK.half, TRACK.half); },
     hurry() { speed = speed > 1 ? 1 : 2; return speed; },
@@ -427,14 +448,14 @@ export function createGatesGame({ lesson = () => {}, seed = 1, tour = false } = 
       const w = sim.weapon;
       const build = UPGRADES.filter(u => w.taken[u.id]).map(u => `${u.icon}${w.taken[u.id] > 1 ? `×${w.taken[u.id]}` : ''}`).join(' ');
       const meters = [
-        { id: 'people', name: '士兵', value: sim.people, max: 300 },
+        { id: 'people', name: '人數', value: sim.people, max: 300 },
         { id: 'xp', name: `Lv.${sim.level}`, value: sim.xp, max: xpForLevel(sim.level) },
         { id: 'boss', name: sim.boss ? '巨敵' : '擊倒', value: sim.boss ? Math.max(0, Math.round(sim.boss.hp)) : sim.kills, max: sim.boss ? sim.boss.maxHp : 300 },
       ];
       if (phase === 'ready') return { acting: false, ended: false, step: 0, steps: 1, meters, badges: [],
-        ask: '敵人會一直走過來！左右滑動移動小隊，自動射擊，升級選武器，穿數字門增減人數。先做瑜伽，士兵翻倍！',
+        ask: '敵人跑得很快，會一直衝過來！左右滑動移動 Luna，自動射擊，升級選武器，穿數字門增減人數。任何敵人走到底突破防線就直接輸！先做瑜伽，人數翻倍！',
         options: [
-          { index: 0, text: '🧘 先做瑜伽（士兵×2）', lesson: true },
+          { index: 0, text: '🧘 先做瑜伽（人數×2）', lesson: true },
           { index: 1, text: '🪖 直接開始（10 人）' },
         ] };
       if (phase === 'lesson') return { acting: true, meters, badges: [] };
@@ -444,9 +465,11 @@ export function createGatesGame({ lesson = () => {}, seed = 1, tour = false } = 
       if (game.ended) {
         const won = phase === 'won';
         return { acting: false, ended: true, meters, badges: [], seen: won ? 1 : 0, of: 2,
-          title: won ? (sim.people >= 60 ? '👑 數字門女王' : '🎉 陣地守住了') : '💀 全軍覆沒',
+          title: won ? (sim.people >= 60 ? '👑 數字門女王' : '🎉 防線守住了') : sim.loseReason === 'breach' ? '🚨 敵人突破防線' : '💀 全軍覆沒',
           ask: won ? `巨型敵人倒下！${sim.people} 名士兵存活，擊倒 ${sim.kills} 個敵人，武器 Lv.${sim.level}。`
-            : `士兵歸零，撐了 ${Math.round(sim.time)} 秒、擊倒 ${sim.kills} 個敵人。再玩一次，先做瑜伽吧。`,
+            : sim.loseReason === 'breach'
+              ? `敵人走到底突破了防線！撐了 ${Math.round(sim.time)} 秒、擊倒 ${sim.kills} 個敵人、剩 ${sim.people} 人也沒用。再玩一次，先做瑜伽、優先打最前面的敵人吧。`
+              : `人數歸零，撐了 ${Math.round(sim.time)} 秒、擊倒 ${sim.kills} 個敵人。再玩一次，先做瑜伽吧。`,
           points: sim.score + sim.people * 2, options: [] };
       }
       const remain = Math.max(0, Math.round(TRACK.bossAt - sim.time));
@@ -504,10 +527,10 @@ export default {
         const sh = sim.shake * .07, sx = Math.sin(second * 61) * sh, sy = Math.cos(second * 53) * sh;
         const camera = { pos: [sx, 5.4 + sy, 9.2], look: [0, .7, -7], fov: aspect < 1 ? 60 : 48 };
         const fresh = t - sim.messageAt < 2.6 ? sim.message : '';
-        const banner = running ? `👥 ${sim.people} 人 · Lv.${sim.level}` : game.phase === 'won' ? '🎉 勝利！' : game.phase === 'lost' ? '💀 全軍覆沒' : '數字門大作戰';
+        const banner = running ? `👥 ${sim.people} 人 · Lv.${sim.level}` : game.phase === 'won' ? '🎉 勝利！' : game.phase === 'lost' ? (sim.loseReason === 'breach' ? '🚨 突破防線！' : '💀 全軍覆沒') : '數字門大作戰';
         const caption = fresh || (game.phase === 'upgrade' ? '⬆️ 選一個武器強化！'
-          : running ? (sim.boss ? `👹 巨敵 HP ${Math.max(0, Math.round(sim.boss.hp))}，躲開毒液和衝撞！` : '左右滑動移動小隊，別讓敵人走過來！')
-          : '先做瑜伽士兵翻倍，或直接開始');
+          : running ? (sim.boss ? `👹 巨敵 HP ${Math.max(0, Math.round(sim.boss.hp))}，躲開毒液和衝撞！` : '左右滑動移動 Luna，別讓敵人走到底！')
+          : '先做瑜伽人數翻倍，或直接開始');
         return { camera, caption, banner, venue: { t: second, has: () => false, meter: () => 0, sim, phase: game.phase } };
       },
       dispose() {},
