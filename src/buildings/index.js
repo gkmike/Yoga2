@@ -5,6 +5,7 @@ import cosplayBuilding from './cosplay.js?v=0.19.14';
 import gymBuilding from './gym.js?v=0.19.14';
 import hallBuilding from './hall.js?v=0.19.14';
 import houseBuilding from './house.js?v=0.19.14';
+import icBuilding from './ic.js?v=0.19.14';
 import oceanBuilding from './ocean.js?v=0.19.14';
 import petsBuilding from './pets.js?v=0.19.14';
 import ringBuilding from './ring.js?v=0.19.14';
@@ -20,6 +21,7 @@ export const BUILDINGS = Object.freeze({
   "gym": gymBuilding,
   "hall": hallBuilding,
   "house": houseBuilding,
+  "ic": icBuilding,
   "ocean": oceanBuilding,
   "pets": petsBuilding,
   "ring": ringBuilding,
